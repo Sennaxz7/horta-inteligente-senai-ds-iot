@@ -13,13 +13,20 @@ const base = {
   medidoEm: time,
   simulado: z.boolean(),
 };
-const calibracao = z
+const leituraAnalogica = z.number().int().min(0).max(4095);
+const calibracaoUltrassonica = z
   .object({
     distanciaVazioCm: z.number().positive().max(10000),
     distanciaCheioCm: z.number().positive().max(10000),
   })
   .strict()
   .refine((v) => v.distanciaVazioCm > v.distanciaCheioCm);
+const calibracaoAnalogica = z.object({
+  tipo: z.literal("NIVEL_ANALOGICO"),
+  leituraVazio: leituraAnalogica,
+  leituraCheio: leituraAnalogica,
+}).strict().refine(v => v.leituraVazio !== v.leituraCheio, "As leituras de vazio e cheio devem ser diferentes.");
+const calibracao = z.union([calibracaoAnalogica, calibracaoUltrassonica]);
 const config = z
   .object({
     intervaloLeituraSegundos: z.number().int().min(2).max(86400),
@@ -44,7 +51,7 @@ const configMessage = config.extend({
   modo: z.enum(["MONITORAMENTO", "SIMULACAO_IRRIGACAO"]).optional(),
   irrigacao: irrigationSnapshot.optional(),
 }).superRefine((value, ctx) => {
-  if (value.modo === "SIMULACAO_IRRIGACAO" ? !value.irrigacao || !value.calibracaoReservatorio : value.irrigacao) {
+  if (value.modo === "SIMULACAO_IRRIGACAO" ? !value.irrigacao : value.irrigacao) {
     ctx.addIssue({ code: "custom", message: "Modo incompatível com os parâmetros de irrigação." });
   }
 });
@@ -81,10 +88,13 @@ module.exports = {
       ...base,
       zonaId: uuid,
       umidadeSoloPercentual: percent.nullable(),
-      distanciaAguaCm: z.number().positive().max(10000).nullable(),
+      nivelAguaBruto: leituraAnalogica.nullable().optional(),
+      distanciaAguaCm: z.number().positive().max(10000).nullable().optional(),
       configuracaoId: uuid.optional(),
     })
     .strict()
+    .refine(v => (v.nivelAguaBruto !== undefined) !== (v.distanciaAguaCm !== undefined),
+      "Informe uma leitura do reservatório: nivelAguaBruto ou distanciaAguaCm.")
     .refine(v => v.simulado || !v.configuracaoId),
   status: z.object({ ...base, estado: z.enum(["ONLINE", "OFFLINE"]) }).strict(),
   eventos: z
