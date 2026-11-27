@@ -246,7 +246,7 @@ function Timeline({ id }) {
     <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records timeline">{data.map(item => {
       const d = item.dados;
       const summary = item.tipo === 'CRESCIMENTO' ? [label(d.fase), d.alturaCm != null && number(d.alturaCm) + ' cm', d.observacao] :
-        item.tipo === 'IDENTIFICACAO' ? [label(d.status)] : item.tipo === 'LEITURA' ? ['Solo: ' + percent(d.umidadeSoloPercentual), d.escalaUmidade && label(d.escalaUmidade), reservoir(d), d.simulado && 'Simulada'] :
+        item.tipo === 'IDENTIFICACAO' ? [label(d.status)] : item.tipo === 'LEITURA' ? ['Solo: ' + percent(d.umidadeSoloPercentual), d.umidadeSoloBruta != null && d.umidadeSoloBruta + ' ADC', d.escalaUmidade && label(d.escalaUmidade), reservoir(d), d.simulado && 'Simulada'] :
         [label(d.resultado), d.duracaoSegundos != null && d.duracaoSegundos + ' s', d.simulado && 'Simulada', d.perfilNome, d.perfilVersao && 'Perfil v' + d.perfilVersao, d.motivoFalha];
       return <li key={item.tipo + item.id}><div><Badge value={item.tipo} /><p>{summary.filter(Boolean).join(' · ')}</p></div><small>{date(item.data)}</small></li>;
     })}</ul> : <Empty title="Nenhum registro neste filtro" icon={History} />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>

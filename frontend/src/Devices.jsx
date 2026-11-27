@@ -52,7 +52,7 @@ function DeviceOverview({ device, refresh }) {
     <form className="panel-form form-stack" onSubmit={event => {
       event.preventDefault(); const { nome } = form(event);
       action.run(() => request(path, { method: 'PATCH', body: { nome: nome.trim() } }), 'Nome atualizado.');
-    }}><label>Nome<input name="nome" defaultValue={device.nome} maxLength={120} required /></label><Feedback action={action} /><button className="button primary fit" disabled={action.busy}>Salvar nome</button><button className="button danger fit" type="button" disabled={action.busy} onClick={() => {
+    }}><label>UUID do dispositivo<input readOnly value={device.id} onFocus={event => event.target.select()} /></label><label>Nome<input name="nome" defaultValue={device.nome} maxLength={120} required /></label><Feedback action={action} /><button className="button primary fit" disabled={action.busy}>Salvar nome</button><button className="button danger fit" type="button" disabled={action.busy} onClick={() => {
       if (window.confirm('Arquivar este dispositivo?')) action.run(async () => { await request(path, { method: 'DELETE' }); navigate('/dispositivos'); });
     }}>Arquivar dispositivo</button></form>
   </Panel><Panel title="Último status informado"><div className="panel-form form-stack"><Badge value={device.ultimoStatus?.estado || 'SEM_STATUS'} /><p className="muted">Este status vem do último evento recebido por MQTT.</p><small>Recebido em: {date(device.ultimoStatus?.recebidoEm)}</small><button className="button secondary fit" onClick={refresh}><RefreshCw size={16} /> Atualizar status</button></div></Panel></div>;
@@ -69,7 +69,7 @@ function Zones({ id }) {
   return <>
     <Panel title="Zonas de irrigação" icon={Settings2} action={<button className="button primary small" onClick={() => setEditing({ new: true })}><Plus size={16} /> Nova zona</button>}>
       <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records">{data.map(item => <li key={item.id}><div><strong>{item.nome}</strong><small>{item.calibracao && item.calibracao.tipo !== 'NIVEL_ANALOGICO'
-        ? 'Ultrassônico · Cadastro anterior' : 'Sensor de nível · Mediana automática · Padrão do protótipo'}</small>{item.plantaId ? <Link className="text-link" to={'/plantas/' + item.plantaId}>Ver planta vinculada</Link> : <small>Sem planta vinculada</small>}</div><button className="button secondary small" onClick={() => setEditing(item)}>Editar zona</button></li>)}</ul> : <Empty title="Nenhuma zona cadastrada" />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>
+        ? 'Ultrassônico · Cadastro anterior' : 'Sensor de nível · Mediana automática · Padrão do protótipo'}</small><small>UUID da zona: <span style={{ overflowWrap: 'anywhere', userSelect: 'all' }}>{item.id}</span></small>{item.plantaId ? <Link className="text-link" to={'/plantas/' + item.plantaId}>Ver planta vinculada</Link> : <small>Sem planta vinculada</small>}</div><button className="button secondary small" onClick={() => setEditing(item)}>Editar zona</button></li>)}</ul> : <Empty title="Nenhuma zona cadastrada" />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>
     </Panel>
     <Feedback action={action} />
     {editing && <Panel title={zone ? 'Editar zona' : 'Criar zona'} action={<button className="button secondary small" onClick={() => setEditing(null)}>Fechar</button>}>
@@ -124,10 +124,11 @@ function Configuration({ device }) {
 function DeviceHistory({ id }) {
   const [type, setType] = useState('eventos');
   const [page, setPage] = useState(1);
-  const resource = useResource(query('/dispositivos/' + id + '/' + type, { pagina: page }));
+  const resource = useResource(query('/dispositivos/' + id + '/' + type, { pagina: page }), page === 1 ? 5000 : 0);
   return <Panel title="Histórico do dispositivo" icon={History} action={<select aria-label="Tipo de histórico" value={type} onChange={event => { setPage(1); setType(event.target.value); }}><option value="eventos">Eventos</option><option value="leituras">Leituras</option><option value="status">Status</option></select>}>
     <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records">{data.map(item => <li key={item.id}><div><strong>{type === 'leituras' ? 'Solo: ' + percent(item.dados.umidadeSoloPercentual) + ' · ' + reservoir(item.dados) : label(item.dados.tipo || item.dados.estado)}</strong>
       {type === 'leituras' && Object.hasOwn(item.dados, 'nivelAguaBruto') && <small>Sensor de nível: {item.dados.nivelAguaBruto == null ? 'Sem leitura' : item.dados.nivelAguaBruto + ' ADC'}</small>}
+      {type === 'leituras' && item.dados.umidadeSoloBruta != null && <small>Solo: {item.dados.umidadeSoloBruta} ADC · {label(item.dados.escalaUmidade)}</small>}
       {type === 'leituras' && item.dados.nivelAguaMediana != null && <small>Mediana: {item.dados.nivelAguaMediana} ADC · Amostras: {item.dados.amostrasNivelAgua}/5</small>}
       <small>{date(item.medidoEm)}{item.dados.simulado ? ' · Simulado' : ''}</small></div></li>)}</ul> : <Empty title="Nenhum registro encontrado" />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>
   </Panel>;

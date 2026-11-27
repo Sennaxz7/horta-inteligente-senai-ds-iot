@@ -13,6 +13,7 @@ const labels = {
   HORTALICAS: 'Hortaliças', PADRAO_GRUPO: 'Padrão do grupo', ASSOCIADO: 'Associado manualmente',
   GRAVIMETRICA_BANDEJA: 'Escala gravimétrica da bandeja', CAPACIDADE_RETENCAO: 'Capacidade de retenção do substrato',
   VOLUMETRICA: 'Umidade volumétrica',
+  RELATIVA_CALIBRADA: 'Índice relativo do sensor',
   BAIXO: 'Reservatório baixo', NORMAL: 'Nível adequado', SEM_LEITURA: 'Sem leitura',
   SEM_CALIBRACAO_RESERVATORIO: 'Zona sem calibração do reservatório',
   SEM_PLANTA_ATIVA: 'Zona sem planta ativa', SEM_PERFIL_VINCULADO: 'Planta sem perfil aplicável',
