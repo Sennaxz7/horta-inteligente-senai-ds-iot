@@ -1,7 +1,7 @@
 import { ArrowDownRight, ArrowRight, Droplet, Gauge, Leaf, Plus, Radio, RefreshCw, Sprout } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useResource, useSession } from './session';
-import { Badge, date, Empty, Header, label, Panel, percent, Resource } from './ui';
+import { Badge, date, Empty, Header, label, Panel, percent, reservoir, Resource } from './ui';
 
 function Metric({ title, value, detail, icon: Icon, tone }) {
   return <article className="metric"><span className={'metric-icon ' + tone}><Icon size={20} /></span><p>{title}</p><strong>{value}</strong><small>{detail}</small></article>;
@@ -27,7 +27,7 @@ export default function Dashboard() {
       <div className="dashboard-grid">
         <Panel title="Últimas leituras" icon={Gauge} action={<Link className="text-link" to="/plantas">Ver plantas <ArrowRight size={15} /></Link>}>
           {data.ultimasLeituras.length ? <div className="table-wrap"><table><thead><tr><th>Planta</th><th>Umidade</th><th>Reservatório</th><th>Medição</th></tr></thead><tbody>
-            {data.ultimasLeituras.map(row => <tr key={row.id}><td><Link to={'/plantas/' + row.plantaId}>{row.plantaNome}</Link>{row.simulado && <small>Simulado</small>}</td><td>{percent(row.umidadeSoloPercentual)}{row.escalaUmidade && <small>{label(row.escalaUmidade)}</small>}</td><td>{percent(row.nivelAguaPercentual)}</td><td>{date(row.medidoEm)}</td></tr>)}
+            {data.ultimasLeituras.map(row => <tr key={row.id}><td><Link to={'/plantas/' + row.plantaId}>{row.plantaNome}</Link>{row.simulado && <small>Simulado</small>}</td><td>{percent(row.umidadeSoloPercentual)}{row.escalaUmidade && <small>{label(row.escalaUmidade)}</small>}</td><td>{row.estadoReservatorio ? <Badge value={row.estadoReservatorio} /> : reservoir(row)}</td><td>{date(row.medidoEm)}</td></tr>)}
           </tbody></table></div> : <Empty title="Nenhuma leitura recebida" icon={Gauge}>Vincule uma planta a uma zona para acompanhar as medições.</Empty>}
         </Panel>
         <Panel title="Plantas por fase" icon={Sprout}>

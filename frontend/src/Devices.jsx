@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowRight, History, Plus, Radio, RefreshCw, Settings2 } from 'lucide-react';
 import { query } from './api';
 import { useResource, useSession } from './session';
-import { Alert, Back, Badge, date, Empty, Feedback, form, Header, label, Pagination, Panel, percent, Resource, useAction } from './ui';
+import { Alert, Back, Badge, date, Empty, Feedback, form, Header, label, Pagination, Panel, percent, reservoir, Resource, useAction } from './ui';
 
 export function Devices() {
   const { request } = useSession();
@@ -68,17 +68,18 @@ function Zones({ id }) {
   const zone = editing?.new ? null : editing;
   return <>
     <Panel title="Zonas de irrigação" icon={Settings2} action={<button className="button primary small" onClick={() => setEditing({ new: true })}><Plus size={16} /> Nova zona</button>}>
-      <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records">{data.map(item => <li key={item.id}><div><strong>{item.nome}</strong><small>{item.calibracao ? 'Vazio: ' + item.calibracao.distanciaVazioCm + ' cm · Cheio: ' + item.calibracao.distanciaCheioCm + ' cm' : 'Sem calibração'}</small>{item.plantaId ? <Link className="text-link" to={'/plantas/' + item.plantaId}>Ver planta vinculada</Link> : <small>Sem planta vinculada</small>}</div><button className="button secondary small" onClick={() => setEditing(item)}>Editar zona</button></li>)}</ul> : <Empty title="Nenhuma zona cadastrada" />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>
+      <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records">{data.map(item => <li key={item.id}><div><strong>{item.nome}</strong><small>{item.calibracao && item.calibracao.tipo !== 'NIVEL_ANALOGICO'
+        ? 'Ultrassônico · Cadastro anterior' : 'Sensor de nível · Mediana automática · Padrão do protótipo'}</small>{item.plantaId ? <Link className="text-link" to={'/plantas/' + item.plantaId}>Ver planta vinculada</Link> : <small>Sem planta vinculada</small>}</div><button className="button secondary small" onClick={() => setEditing(item)}>Editar zona</button></li>)}</ul> : <Empty title="Nenhuma zona cadastrada" />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>
     </Panel>
     <Feedback action={action} />
     {editing && <Panel title={zone ? 'Editar zona' : 'Criar zona'} action={<button className="button secondary small" onClick={() => setEditing(null)}>Fechar</button>}>
       <form key={zone?.id || 'nova'} className="panel-form form-stack" onSubmit={event => {
         event.preventDefault(); const values = form(event);
-        const calibracao = values.vazio || values.cheio ? { distanciaVazioCm: Number(values.vazio), distanciaCheioCm: Number(values.cheio) } : null;
-        action.run(() => request(path + (zone ? '/' + zone.id : ''), { method: zone ? 'PATCH' : 'POST', body: { nome: values.nome.trim(), calibracao } }), 'Zona salva.');
+        action.run(() => request(path + (zone ? '/' + zone.id : ''), { method: zone ? 'PATCH' : 'POST', body: { nome: values.nome.trim(), calibracao: null } }), 'Zona salva com o padrão do sensor de nível.');
       }}><label>Nome<input name="nome" defaultValue={zone?.nome || ''} maxLength={120} required /></label>
-        <div className="form-row"><label>Distância com reservatório vazio (cm)<input type="number" step="any" name="vazio" min="0.001" max="10000" defaultValue={zone?.calibracao?.distanciaVazioCm} /></label><label>Distância com reservatório cheio (cm)<input type="number" step="any" name="cheio" min="0.001" max="10000" defaultValue={zone?.calibracao?.distanciaCheioCm} /></label></div>
-        <p className="muted">Preencha as duas distâncias para calibrar. Para vincular uma planta, use a aba Irrigação na página da planta.</p>
+        <p className="muted">O sensor de nível já vem configurado para o protótipo. A mediana das últimas cinco leituras indica reservatório baixo quando for menor ou igual a 3210. Você não precisa informar valores do sensor.</p>
+        {zone?.calibracao && <p className="muted">Ao salvar, a zona usará o padrão do sensor de nível. Sincronize a zona novamente na aba Configuração.</p>}
+        <p className="muted">Para vincular uma planta, use a aba Irrigação na página da planta.</p>
         <button className="button primary fit" disabled={action.busy}>Salvar zona</button></form>
     </Panel>}
   </>;
@@ -125,6 +126,9 @@ function DeviceHistory({ id }) {
   const [page, setPage] = useState(1);
   const resource = useResource(query('/dispositivos/' + id + '/' + type, { pagina: page }));
   return <Panel title="Histórico do dispositivo" icon={History} action={<select aria-label="Tipo de histórico" value={type} onChange={event => { setPage(1); setType(event.target.value); }}><option value="eventos">Eventos</option><option value="leituras">Leituras</option><option value="status">Status</option></select>}>
-    <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records">{data.map(item => <li key={item.id}><div><strong>{type === 'leituras' ? 'Solo: ' + percent(item.dados.umidadeSoloPercentual) + ' · Reservatório: ' + percent(item.dados.nivelAguaPercentual) : label(item.dados.tipo || item.dados.estado)}</strong><small>{date(item.medidoEm)}{item.dados.simulado ? ' · Simulado' : ''}</small></div></li>)}</ul> : <Empty title="Nenhum registro encontrado" />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>
+    <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records">{data.map(item => <li key={item.id}><div><strong>{type === 'leituras' ? 'Solo: ' + percent(item.dados.umidadeSoloPercentual) + ' · ' + reservoir(item.dados) : label(item.dados.tipo || item.dados.estado)}</strong>
+      {type === 'leituras' && Object.hasOwn(item.dados, 'nivelAguaBruto') && <small>Sensor de nível: {item.dados.nivelAguaBruto == null ? 'Sem leitura' : item.dados.nivelAguaBruto + ' ADC'}</small>}
+      {type === 'leituras' && item.dados.nivelAguaMediana != null && <small>Mediana: {item.dados.nivelAguaMediana} ADC · Amostras: {item.dados.amostrasNivelAgua}/5</small>}
+      <small>{date(item.medidoEm)}{item.dados.simulado ? ' · Simulado' : ''}</small></div></li>)}</ul> : <Empty title="Nenhum registro encontrado" />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>
   </Panel>;
 }

@@ -13,6 +13,7 @@ const labels = {
   HORTALICAS: 'Hortaliças', PADRAO_GRUPO: 'Padrão do grupo', ASSOCIADO: 'Associado manualmente',
   GRAVIMETRICA_BANDEJA: 'Escala gravimétrica da bandeja', CAPACIDADE_RETENCAO: 'Capacidade de retenção do substrato',
   VOLUMETRICA: 'Umidade volumétrica',
+  BAIXO: 'Reservatório baixo', NORMAL: 'Nível adequado', SEM_LEITURA: 'Sem leitura',
   SEM_CALIBRACAO_RESERVATORIO: 'Zona sem calibração do reservatório',
   SEM_PLANTA_ATIVA: 'Zona sem planta ativa', SEM_PERFIL_VINCULADO: 'Planta sem perfil aplicável',
   PERFIL_REQUER_REVISAO: 'Perfil associado requer revisão',
@@ -23,6 +24,8 @@ export const day = value => value ? value.slice(0, 10).split('-').reverse().join
 export const number = value => value == null ? '—' : new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(value);
 const percentFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 export const percent = value => value == null ? '—' : percentFormat.format(value) + '%';
+export const reservoir = reading => reading.estadoReservatorio ? label(reading.estadoReservatorio)
+  : reading.nivelAguaPercentual != null ? 'Reservatório: ' + percent(reading.nivelAguaPercentual) : 'Sem leitura do reservatório';
 export const form = event => Object.fromEntries(new FormData(event.currentTarget));
 
 export function Brand() {
@@ -32,7 +35,7 @@ export function Header({ eyebrow, title, children, action }) {
   return <header className="page-header"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1>{children && <p className="muted subtitle">{children}</p>}</div>{action}</header>;
 }
 export function Badge({ value, tone }) {
-  return <span className={'badge ' + (tone || (['ERRO', 'FALHA', 'OFFLINE'].includes(value) ? 'red' : ['PENDENTE', 'RASCUNHO', 'ENVIADA', 'EM_ANDAMENTO'].includes(value) ? 'amber' : 'sage'))}>{label(value)}</span>;
+  return <span className={'badge ' + (tone || (['ERRO', 'FALHA', 'OFFLINE', 'BAIXO'].includes(value) ? 'red' : ['PENDENTE', 'RASCUNHO', 'ENVIADA', 'EM_ANDAMENTO', 'SEM_LEITURA'].includes(value) ? 'amber' : 'sage'))}>{label(value)}</span>;
 }
 export function Empty({ title = 'Nada por aqui ainda', children, icon: Icon = Sprout }) {
   return <div className="empty"><span className="empty-icon"><Icon size={23} /></span><strong>{title}</strong>{children && <p>{children}</p>}</div>;

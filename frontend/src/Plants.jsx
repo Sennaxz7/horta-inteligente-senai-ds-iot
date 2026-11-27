@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Archive, ArrowRight, Camera, Droplet, History, Leaf, Plus, Search, Sprout } from 'lucide-react';
 import { query } from './api';
 import { useResource, useSession } from './session';
-import { Alert, Back, Badge, date, day, Empty, Feedback, form, Header, label, Loading, number, Pagination, Panel, percent, PhaseSelect, PlantMark, Resource, useAction } from './ui';
+import { Alert, Back, Badge, date, day, Empty, Feedback, form, Header, label, Loading, number, Pagination, Panel, percent, PhaseSelect, PlantMark, reservoir, Resource, useAction } from './ui';
 
 export function SpeciesPicker({ value, existing, required = false, allowCreate = false }) {
   const [search, setSearch] = useState('');
@@ -246,7 +246,7 @@ function Timeline({ id }) {
     <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records timeline">{data.map(item => {
       const d = item.dados;
       const summary = item.tipo === 'CRESCIMENTO' ? [label(d.fase), d.alturaCm != null && number(d.alturaCm) + ' cm', d.observacao] :
-        item.tipo === 'IDENTIFICACAO' ? [label(d.status)] : item.tipo === 'LEITURA' ? ['Solo: ' + percent(d.umidadeSoloPercentual), d.escalaUmidade && label(d.escalaUmidade), 'Reservatório: ' + percent(d.nivelAguaPercentual), d.simulado && 'Simulada'] :
+        item.tipo === 'IDENTIFICACAO' ? [label(d.status)] : item.tipo === 'LEITURA' ? ['Solo: ' + percent(d.umidadeSoloPercentual), d.escalaUmidade && label(d.escalaUmidade), reservoir(d), d.simulado && 'Simulada'] :
         [label(d.resultado), d.duracaoSegundos != null && d.duracaoSegundos + ' s', d.simulado && 'Simulada', d.perfilNome, d.perfilVersao && 'Perfil v' + d.perfilVersao, d.motivoFalha];
       return <li key={item.tipo + item.id}><div><Badge value={item.tipo} /><p>{summary.filter(Boolean).join(' · ')}</p></div><small>{date(item.data)}</small></li>;
     })}</ul> : <Empty title="Nenhum registro neste filtro" icon={History} />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>
