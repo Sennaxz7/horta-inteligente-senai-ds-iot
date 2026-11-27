@@ -8,5 +8,6 @@ backend/storage/uploads/*
 .local/
 *.log
 .DS_Store
+firmware/**/config.local.h
 backend/mqtt/passwords
 backend/mqtt/certs/

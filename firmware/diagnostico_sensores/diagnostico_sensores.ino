@@ -11,6 +11,11 @@
 constexpr uint8_t PINO_SOLO = 34;
 constexpr uint8_t PINO_NIVEL = 35;
 constexpr size_t TAMANHO_JANELA = 5;
+// Referencia informada pelo usuario nos testes do sensor de solo.
+constexpr float LIMITE_SOLO_SECO_ADC = 2700.0f;
+// Maior leitura do ensaio de solo meio umido (2526 a 2533 ADC).
+// Referencia inicial de parada para a bancada; nao e validacao agronomica.
+constexpr float ALVO_SOLO_UMIDO_ADC = 2533.0f;
 constexpr float LIMITE_RESERVATORIO_BAIXO = 3210.0f;
 constexpr uint32_t INTERVALO_MS = 5000;
 
@@ -46,8 +51,11 @@ struct Janela {
 
 Janela solo;
 Janela nivel;
-float soloSeco = NAN;
-float soloUmido = NAN;
+// Pontos medios das faixas informadas: seco 2895-2901 e molhado 1455-1459.
+// Aproximacoes para um indice relativo; nao sao medianas de amostras individuais.
+float soloSeco = 2898.0f;
+float soloUmido = 1457.0f;
+bool solicitacaoRega = false;
 uint32_t ultimaLeitura = 0;
 
 void imprimirAjuda() {
@@ -55,6 +63,9 @@ void imprimirAjuda() {
   Serial.println("USB e sensores apenas. Rele, bomba e fonte de 12 V desconectados.");
   Serial.println("Solo: D34. Nivel: D35. ADC 12 bits, faixa de 0 a 4095.");
   Serial.println("Leitura a cada 5 s. Mediana de ate 5 amostras.");
+  Serial.println("Solo: mediana de 5 amostras > 2700 -> INDICACAO DE REGA (diagnostico apenas).");
+  Serial.println("Solo: mediana <= 2533 -> encerrar solicitacao; entre 2533 e 2700 mantem o estado.");
+  Serial.println("Essa indicacao NAO aciona GPIO, rele ou bomba.");
   Serial.println("Reservatorio: mediana <= 3210 -> BAIXO; acima -> NIVEL ADEQUADO.");
   Serial.println("3210 e uma referencia do prototipo, ainda sem validacao fisica.");
   Serial.println("Comandos pelo Monitor Serial:");
@@ -62,7 +73,8 @@ void imprimirAjuda() {
   Serial.println("  u: registrar referencia de solo umido (aguarde 5 amostras estaveis)");
   Serial.println("  r: apagar referencias e reiniciar as janelas");
   Serial.println("  h: mostrar esta ajuda");
-  Serial.println("As referencias ficam apenas na RAM e sao apagadas ao reiniciar.");
+  Serial.println("Referencias iniciais aproximadas: seco 2898 e molhado 1457 ADC, a conferir na montagem.");
+  Serial.println("Comandos s/u substituem essas referencias na RAM; reiniciar restaura as iniciais.");
   Serial.println("O indice relativo do solo NAO e umidade volumetrica dos estudos.");
   Serial.println("Uma entrada desconectada pode gerar numeros; este teste nao detecta desconexao.");
 }
@@ -76,6 +88,14 @@ void lerSensores() {
   const float medianaNivel = nivel.mediana();
   Serial.printf("\nSolo bruto: %u ADC | Mediana: %.1f | Amostras: %u/5\n",
     soloBruto, medianaSolo, static_cast<unsigned>(solo.quantidade));
+  if (solo.quantidade < TAMANHO_JANELA) {
+    Serial.println("Indicacao de rega: aguardando 5 amostras do solo.");
+  } else {
+    if (medianaSolo > LIMITE_SOLO_SECO_ADC) solicitacaoRega = true;
+    else if (medianaSolo <= ALVO_SOLO_UMIDO_ADC) solicitacaoRega = false;
+    Serial.printf("Indicacao de rega: %s (diagnostico, sem acionar bomba)\n",
+      solicitacaoRega ? "REGA SOLICITADA PELO SOLO" : "SEM SOLICITACAO DE REGA");
+  }
   if (!isnan(soloSeco) && !isnan(soloUmido) && soloSeco != soloUmido) {
     const float indice = 100.0f * (medianaSolo - soloSeco) / (soloUmido - soloSeco);
     if (indice >= 0.0f && indice <= 100.0f) {
@@ -90,6 +110,9 @@ void lerSensores() {
     nivelBruto, medianaNivel, static_cast<unsigned>(nivel.quantidade));
   Serial.printf("Estado do reservatorio: %s\n",
     medianaNivel <= LIMITE_RESERVATORIO_BAIXO ? "RESERVATORIO BAIXO" : "NIVEL ADEQUADO");
+  if (solicitacaoRega && medianaNivel <= LIMITE_RESERVATORIO_BAIXO) {
+    Serial.println("Solo solicita rega, mas o nivel do reservatorio bloqueia o acionamento.");
+  }
   if (soloBruto == 0 || soloBruto == 4095 || nivelBruto == 0 || nivelBruto == 4095) {
     Serial.println("Aviso: leitura no extremo do ADC. Confira sinal e alimentacao; isso nao prova falha.");
   }
@@ -106,6 +129,7 @@ void processarSerial() {
       nivel = Janela{};
       soloSeco = NAN;
       soloUmido = NAN;
+      solicitacaoRega = false;
       ultimaLeitura = millis() - INTERVALO_MS;
       Serial.println("Referencias e janelas apagadas.");
     } else if (comando == 's' || comando == 'u') {
