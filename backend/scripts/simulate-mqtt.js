@@ -81,11 +81,23 @@ function readings() {
     }
     nextProfileReading = "ABAIXO_MINIMA";
   }
+  const calibration = appliedConfig?.calibracaoReservatorio;
+  const nivelAguaFracao = [0.6, 0.52, 0.4, 0.2, 0.04][tick % 5];
+  let reservoirReading;
+  if (calibration && calibration.tipo !== "NIVEL_ANALOGICO") {
+    reservoirReading = { distanciaAguaCm: calibration.distanciaVazioCm +
+      (calibration.distanciaCheioCm - calibration.distanciaVazioCm) * nivelAguaFracao };
+  } else {
+    // Cinco leituras reproduzem o exemplo do protótipo (mediana 3210),
+    // seguidas de cinco leituras de reposição do reservatório.
+    reservoirReading = { nivelAguaBruto: [3200, 3210, 3900, 3205, 3215,
+      3600, 3650, 3700, 3750, 3800][tick % 10] };
+  }
   send("sensores", {
     ...envelope(),
     zonaId: zoneId,
     umidadeSoloPercentual,
-    distanciaAguaCm: [15, 17, 20, 25, 29][tick % 5],
+    ...reservoirReading,
     ...(profile ? { configuracaoId: appliedConfig.configuracaoId } : {}),
   });
   tick++;

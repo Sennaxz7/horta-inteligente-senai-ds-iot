@@ -11,7 +11,6 @@ const demonstration = [
   { nome: "Couve do vaso", nomeComum: "Couve", nomeCientifico: "Brassica oleracea", faseAtual: "ADULTA", simular: true },
   { nome: "Repolho do vaso", nomeComum: "Repolho", nomeCientifico: "Brassica oleracea", faseAtual: "VEGETATIVA", simular: true },
 ];
-const calibracao = { distanciaVazioCm: 30, distanciaCheioCm: 5 };
 const api = (process.env.HORTA_DEMO_API_URL || "http://127.0.0.1:3000/api/v1").replace(/\/$/, "");
 
 async function request(route, { method = "GET", body, token } = {}) {
@@ -58,13 +57,15 @@ async function preparePlants(get, post) {
   return simulations;
 }
 
-async function prepareSimulator(get, post, plant) {
+async function prepareSimulator(get, post, patch, plant) {
   const name = "Simulador · " + plant.nome;
   const device = await findByName(get, "/dispositivos", name, item => item.simulado)
     || (await post("/dispositivos", { nome: name, simulado: true })).data;
   const zonesPath = `/dispositivos/${device.id}/zonas`;
-  const zone = await findByName(get, zonesPath, plant.nome, item => item.plantaId === plant.id)
-    || (await post(zonesPath, { nome: plant.nome, plantaId: plant.id, calibracao })).data;
+  let zone = await findByName(get, zonesPath, plant.nome, item => item.plantaId === plant.id)
+    || (await post(zonesPath, { nome: plant.nome, plantaId: plant.id })).data;
+  // Atualiza apenas as zonas conhecidas desta demonstração para o novo sensor.
+  if (zone.calibracao) zone = (await patch(zonesPath + "/" + zone.id, { calibracao: null })).data;
   return { device, zone };
 }
 
@@ -104,7 +105,8 @@ async function main() {
     const plants = await preparePlants(get, post);
     for (const plant of plants) {
       if (stopping) break;
-      const { device, zone } = await prepareSimulator(get, post, plant);
+      const patch = (route, body) => request(route, { method: "PATCH", body, token });
+      const { device, zone } = await prepareSimulator(get, post, patch, plant);
       const child = fork(path.join(__dirname, "simulate-mqtt.js"), {
         env: {
           ...process.env, MQTT_SIM_DEVICE_ID: device.id, MQTT_SIM_ZONE_ID: zone.id,

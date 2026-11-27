@@ -11,7 +11,7 @@ $credential = $null
 $headers = @{ Authorization = "Bearer $($login.data.accessToken)" }
 $device = Invoke-RestMethod -Method Post -Uri "$ApiUrl/dispositivos" -Headers $headers -ContentType "application/json" -Body '{"nome":"ESP32 simulado","simulado":true}'
 $deviceId = $device.data.id
-$zone = Invoke-RestMethod -Method Post -Uri "$ApiUrl/dispositivos/$deviceId/zonas" -Headers $headers -ContentType "application/json" -Body '{"nome":"Zona de demonstracao","calibracao":{"distanciaVazioCm":30,"distanciaCheioCm":5}}'
+$zone = Invoke-RestMethod -Method Post -Uri "$ApiUrl/dispositivos/$deviceId/zonas" -Headers $headers -ContentType "application/json" -Body '{"nome":"Zona de demonstracao"}'
 $zoneId = $zone.data.id
 Write-Host "Dispositivo: $deviceId"
 Write-Host "Zona: $zoneId"
@@ -20,7 +20,7 @@ Write-Host "`$env:MQTT_SIM_DEVICE_ID='$deviceId'"
 Write-Host "`$env:MQTT_SIM_ZONE_ID='$zoneId'"
 Write-Host "npm.cmd run mqtt:simulate"
 Read-Host "Depois que o simulador conectar e o backend mostrar assinaturas ativas, pressione Enter"
-$body = '{"intervaloLeituraSegundos":5,"automacaoHabilitada":false,"calibracaoReservatorio":{"distanciaVazioCm":30,"distanciaCheioCm":5}}'
+$body = '{"intervaloLeituraSegundos":5,"automacaoHabilitada":false,"calibracaoReservatorio":null}'
 $config = Invoke-RestMethod -Method Post -Uri "$ApiUrl/dispositivos/$deviceId/zonas/$zoneId/sincronizacao" -Headers $headers -ContentType "application/json" -Body $body
 Write-Host "Configuracao enviada: $($config.data.id). Aguardando ACK..."
 for ($attempt = 0; $attempt -lt 15; $attempt++) {
@@ -31,6 +31,6 @@ for ($attempt = 0; $attempt -lt 15; $attempt++) {
 Write-Host "Estado da configuracao: $($result.data.status)"
 $history = Invoke-RestMethod -Uri "$ApiUrl/dispositivos/$deviceId/leituras?limite=5" -Headers $headers
 $history.data | ForEach-Object {
-    [PSCustomObject]@{ Horario = $_.medidoEm; UmidadeSolo = $_.dados.umidadeSoloPercentual; DistanciaCm = $_.dados.distanciaAguaCm; NivelAgua = $_.dados.nivelAguaPercentual; Simulado = $_.dados.simulado }
+    [PSCustomObject]@{ Horario = $_.medidoEm; UmidadeSolo = $_.dados.umidadeSoloPercentual; NivelBrutoADC = $_.dados.nivelAguaBruto; MedianaADC = $_.dados.nivelAguaMediana; EstadoReservatorio = $_.dados.estadoReservatorio; Simulado = $_.dados.simulado }
 } | Format-Table
 Write-Host "Historico salvo no PostgreSQL. Novas demonstracoes criam outro dispositivo."

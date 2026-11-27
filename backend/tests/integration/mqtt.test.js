@@ -56,6 +56,59 @@ test("API exige autenticação e isola dispositivos entre usuários", async () =
   expect(history.body.meta.total >= 2).toBeTruthy();
   await api("post", `/dispositivos/${device.id}/zonas/${zone.id}/sincronizacao`, 422, { intervaloLeituraSegundos: 5, automacaoHabilitada: true, calibracaoReservatorio: zone.calibracao });
 });
+test("sensor de nível usa mediana padrão sem calibração, isola zonas e expõe estado nos históricos", async () => {
+  const targetDevice = (await api("post", "/dispositivos", 201, { nome: "Sensor de nível", simulado: true })).body.data;
+  const zonesPath = `/dispositivos/${targetDevice.id}/zonas`;
+  const targetZone = (await api("post", zonesPath, 201, { nome: "Reservatório analógico" })).body.data;
+  expect(targetZone.calibracao).toBeNull();
+  const anotherZone = (await api("post", zonesPath, 201, { nome: "Outro reservatório" })).body.data;
+  const plant = (await api("post", "/plantas", 201, { nome: "Planta com sensor de nível", faseAtual: "VEGETATIVA" })).body.data.planta;
+  await api("put", `/plantas/${plant.id}/zona`, 200, { dispositivoId: targetDevice.id, zonaId: targetZone.id });
+  const baseTime = Date.now() - 10000;
+  const send = async (nivelAguaBruto, step, zonaId = targetZone.id) => {
+    const data = { versao: 1, mensagemId: randomUUID(), dispositivoId: targetDevice.id, zonaId,
+      medidoEm: new Date(baseTime + step * 100).toISOString(), simulado: true, umidadeSoloPercentual: 24, nivelAguaBruto };
+    const topic = `${prefix}/${targetDevice.id}/sensores`;
+    expect(await service.ingest(topic, Buffer.from(JSON.stringify(data)))).toBe(true);
+    const saved = await models.MensagemMqtt.findOne({ where: { mensagemId: data.mensagemId } });
+    expect(saved.dados.nivelAguaBruto).toBe(nivelAguaBruto);
+    return { data, topic, saved };
+  };
+  await send(4095, -1, anotherZone.id);
+  let result;
+  for (const [i, raw] of [3200, 3210, 3900, 3205, 3215].entries()) {
+    result = await send(raw, i);
+    if (i === 0) expect(result.saved.dados.nivelAguaMediana).toBe(3200);
+  }
+  expect(result.saved.dados).toMatchObject({ nivelAguaMediana: 3210, amostrasNivelAgua: 5,
+    estadoReservatorio: "BAIXO", nivelAguaPercentual: null, nivelAguaValido: true });
+  expect(await service.ingest(result.topic, Buffer.from(JSON.stringify(result.data)))).toBe(false);
+  const history = (await api("get", `/plantas/${plant.id}/historico?tipo=LEITURA`, 200)).body.data;
+  expect(history).toHaveLength(5);
+  expect(history[0].dados).toMatchObject({ nivelAguaBruto: 3215, nivelAguaMediana: 3210,
+    amostrasNivelAgua: 5, estadoReservatorio: "BAIXO" });
+  const dashboard = (await api("get", "/dashboard", 200)).body.data;
+  expect(dashboard.ultimasLeituras.find(item => item.plantaId === plant.id)).toMatchObject({
+    nivelAguaMediana: 3210, amostrasNivelAgua: 5, estadoReservatorio: "BAIXO", nivelAguaPercentual: null,
+  });
+  const fault = await send(null, 5);
+  expect(fault.saved.dados).toMatchObject({ nivelAguaMediana: null, amostrasNivelAgua: 0,
+    estadoReservatorio: "SEM_LEITURA", nivelAguaValido: false });
+  const recovered = await send(3500, 6);
+  expect(recovered.saved.dados).toMatchObject({ nivelAguaMediana: 3500, amostrasNivelAgua: 1, estadoReservatorio: "NORMAL" });
+  for (let i = 7; i <= 11; i++) await send(3600, i);
+  const late = await send(0, -2);
+  expect(late.saved.dados.nivelAguaMediana).toBe(0);
+  const latest = (await api("get", "/dashboard", 200)).body.data.ultimasLeituras.find(item => item.plantaId === plant.id);
+  expect(latest).toMatchObject({ nivelAguaMediana: 3600, amostrasNivelAgua: 5, estadoReservatorio: "NORMAL" });
+  await api("post", `${zonesPath}/${targetZone.id}/sincronizacao`, 409, {
+    intervaloLeituraSegundos: 5, automacaoHabilitada: false,
+    calibracaoReservatorio: { tipo: "NIVEL_ANALOGICO", leituraVazio: 200, leituraCheio: 3000 },
+  });
+  await api("delete", `/dispositivos/${targetDevice.id}`, 204);
+  await api("delete", `/plantas/${plant.id}`, 204);
+});
+
 test("ACK só confirma configuração do dispositivo e zona corretos", async () => {
   const config = await models.ConfiguracaoMqtt.create({ dispositivoId: device.id, zonaId: zone.id, dados: {}, status: "ENVIADA" });
   const ack = { versao: 1, mensagemId: randomUUID(), dispositivoId: device.id, zonaId: zone.id, medidoEm: new Date().toISOString(), simulado: true, configuracaoId: config.id, aplicada: true };
@@ -389,7 +442,9 @@ mqttNetworkTest("roteiro de Hortaliças prepara a conta e rega alface do vaso, c
       const plant = plants.find(item => item.nome === name);
       await waitFor(async () => {
         const { body: { data } } = await api("get", `/plantas/${plant.id}/historico?tipo=LEITURA`, 200, undefined, demoToken);
-        return data.some(item => item.dados.escalaUmidade === "VOLUMETRICA" && item.dados.umidadeSoloPercentual === 23.41);
+        return data.some(item => item.dados.escalaUmidade === "VOLUMETRICA" && item.dados.umidadeSoloPercentual === 23.41
+          && Number.isInteger(item.dados.nivelAguaBruto) && item.dados.nivelAguaValido === true
+          && item.dados.distanciaAguaCm == null);
       });
     }
     const { body: { data: devices } } = await api("get", "/dispositivos", 200, undefined, demoToken);
