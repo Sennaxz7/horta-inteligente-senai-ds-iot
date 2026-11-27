@@ -27,7 +27,7 @@ Inicie a API (`npm.cmd start`) e aguarde `MQTT: assinaturas ativas.`. Em outro P
 .\scripts\mqtt-demo.ps1
 ```
 
-O roteiro pede login de um usuário já cadastrado, cria dispositivo/zona e mostra os comandos para iniciar o simulador em um terceiro terminal. Depois publica uma configuração, espera o ACK e mostra as últimas leituras. As referências 30/5 cm são fictícias, não parâmetros físicos aprovados. Não é necessário manter o broker local aberto ao usar o servidor público.
+O roteiro pede login de um usuário já cadastrado, cria dispositivo/zona e mostra os comandos para iniciar o simulador em um terceiro terminal. Depois publica uma configuração, espera o ACK e mostra as últimas leituras. O sensor de nível usa a mediana de até cinco leituras e o limite padrão de 3210 ADC para indicar reservatório baixo. Não é necessário manter o broker local aberto ao usar o servidor público.
 
 Cada dispositivo tem UUID criado pela API. O antigo nome `esp32-teste` e os JSONs reduzidos dos primeiros exercícios não atendem ao contrato completo abaixo. O simulador já envia todos os campos.
 
@@ -77,14 +77,47 @@ Os textos UUID acima são marcadores; envie UUIDs reais. Data ISO com fuso obrig
 
 Campos específicos adicionados ao envelope:
 
-* `sensores`: `zonaId` UUID, `umidadeSoloPercentual` número 0–100 ou null, `distanciaAguaCm` número positivo até 10000 ou null. Em simulação, `configuracaoId` pode apontar para uma configuração confirmada da zona. O backend registra a escala da umidade a partir desse perfil. Zona deve pertencer ao dispositivo. Null representa ausência de leitura; não use zero para falha de sensor.
+* `sensores`: `zonaId` UUID, `umidadeSoloPercentual` número 0–100 ou null e `nivelAguaBruto` inteiro entre 0 e 4095 ou null. A leitura do nível corresponde ao ADC configurado para 12 bits no ESP32. Em simulação, `configuracaoId` pode apontar para uma configuração confirmada da zona. O backend registra a escala da umidade a partir desse perfil. Zona deve pertencer ao dispositivo. Null representa ausência de leitura. Zero ADC é uma leitura válida. Mensagens anteriores com `distanciaAguaCm` continuam aceitas no lugar de `nivelAguaBruto`. Informe apenas um desses campos por mensagem.
 * `status`: `estado` ONLINE ou OFFLINE; sem zona. Use Last Will OFFLINE. Timestamp do Last Will pode representar a criação da conexão, não o momento exato da queda; `recebidoEm` é o instante de observação pelo backend. Último status não garante conectividade atual: compare também idade da última leitura.
 * `eventos`: `zonaId`, `tipo` IRRIGACAO_INICIADA, IRRIGACAO_FINALIZADA, FALHA_SENSOR ou RESERVATORIO_BAIXO; `duracaoSegundos` opcional, 0–86400. Novos eventos de irrigação devem repetir `irrigacaoId` no início e fim; finalização aceita `resultado` CONCLUIDA/FALHA e `motivoFalha` opcional quando FALHA. `configuracaoId` é opcional para referenciar uma configuração do mesmo dispositivo/zona. Os campos novos exigem `irrigacaoId`; eventos antigos sem esse ID continuam somente no histórico geral. Veja [contrato completo](irrigacao.md). São registros informativos e não acionam equipamento.
 * `config/ack`: `zonaId`, `configuracaoId` UUID e `aplicada` booleano. ACK de outro dispositivo/zona não é aceito.
 
 ### Reservatório
 
-Cadastre `calibracao: {distanciaVazioCm, distanciaCheioCm}` na zona, com vazio > cheio > 0. O nível calculado é `(vazio - distância)/(vazio - cheio) × 100`. Sem calibração, com null ou distância fora do intervalo, `nivelAguaPercentual` é null e `nivelAguaValido` false. O percentual é da altura calibrada, não necessariamente do volume em litros. Não há limite automático de irrigação derivado desses exemplos.
+O componente adotado é uma placa com trilhas expostas e saída analógica de nível. O firmware deve enviar a leitura bruta do ADC em `nivelAguaBruto`.
+
+O cadastro de zona não pede pontos de vazio e cheio nem valores ADC. Basta enviar `{"nome":"Couve"}`; `calibracao: null` significa usar o padrão do sensor de nível para as novas leituras ADC.
+
+O backend aplica o limite fixo **3210 ADC** à **mediana das últimas cinco leituras da mesma zona e dispositivo**, incluindo a atual. O limite é uma referência definida para este protótipo a partir do exemplo fornecido pelo usuário, e precisa ser validado com o sensor físico.
+
+| Mediana ADC | Estado |
+| --- | --- |
+| Menor ou igual a 3210 | `BAIXO` — Reservatório baixo |
+| Maior que 3210 | `NORMAL` — Nível adequado |
+| Leitura atual ausente (`null`) | `SEM_LEITURA` |
+
+Exemplo: `[3200, 3210, 3900, 3205, 3215]`, ordenadas como `[3200, 3205, 3210, 3215, 3900]`, produzem **mediana 3210 → reservatório baixo**. A mediana é a leitura central após ordenar; 3210 é o limite fixo de comparação, não uma média recalculada que substitui esse limite.
+
+Na inicialização, usa as amostras disponíveis até completar cinco; com quantidade par, usa a média dos dois valores centrais. Uma leitura ausente reinicia a janela. Zero ADC é uma leitura válida e indica nível baixo. Mensagens duplicadas não entram novamente. Mensagens atrasadas usam apenas medições anteriores ou simultâneas à sua data e não alteram os registros já calculados. A janela é recuperada do banco após reiniciar a API.
+
+O backend acrescenta aos dados salvos:
+
+```json
+{
+  "nivelAguaBruto": 3215,
+  "nivelAguaMediana": 3210,
+  "amostrasNivelAgua": 5,
+  "estadoReservatorio": "BAIXO",
+  "nivelAguaValido": true,
+  "nivelAguaPercentual": null
+}
+```
+
+O Dashboard e os históricos exibem o estado. O histórico do dispositivo também mostra a leitura bruta, a mediana e a quantidade de amostras. A classificação não estima litros, percentual ou esvaziamento completo.
+
+Para testar, publique cinco mensagens no tópico `{prefixo}/{dispositivoId}/sensores`, com o envelope completo descrito acima. Altere `mensagemId` e `medidoEm` a cada mensagem e envie os valores do exemplo em `nivelAguaBruto`. O simulador já gera essa sequência, seguida de cinco valores acima do limite, repetindo o ciclo.
+
+As calibrações anteriores permanecem aceitas na API para compatibilidade. Leituras novas com `nivelAguaBruto` sempre usam a mediana e o limite 3210, mesmo que a zona tenha pontos ADC antigos. As zonas ultrassônicas anteriores mantêm a interpretação de `distanciaAguaCm`. Para passar uma zona anterior ao padrão, abra **Dispositivos → Zonas → Editar zona**, salve e sincronize novamente. O script `demo-hortalicas.ps1` faz essa atualização somente nas suas zonas de demonstração. Os históricos já persistidos mantêm seus valores.
 
 ### Configuração
 
@@ -94,7 +127,7 @@ POST de sincronização recebe:
 {
   "intervaloLeituraSegundos": 5,
   "automacaoHabilitada": false,
-  "calibracaoReservatorio": {"distanciaVazioCm": 30, "distanciaCheioCm": 5}
+  "calibracaoReservatorio": null
 }
 ```
 
@@ -102,7 +135,7 @@ A calibração deve coincidir com a da zona (ou ambas null). O backend acrescent
 
 ### Demonstração de irrigação com perfil
 
-1. Cadastre um dispositivo com `simulado: true` e vincule uma planta ativa a uma zona com calibração do reservatório. Selecione Hortaliças no grupo de irrigação da planta para usar o padrão da fase atual, ou associe um perfil validado por espécie. Em um ensaio fictício, com mínima de 50 e alvo de 65, o simulador gera leituras acima e abaixo de 50 para demonstrar o disparo.
+1. Cadastre um dispositivo com `simulado: true` e vincule uma planta ativa a uma zona com o padrão do sensor de nível. Selecione Hortaliças no grupo de irrigação da planta para usar o padrão da fase atual, ou associe um perfil validado por espécie. Em um ensaio fictício, com mínima de 50 e alvo de 65, o simulador gera leituras acima e abaixo de 50 para demonstrar o disparo.
 2. Inicie o simulador conforme o guia acima, com `$env:MQTT_SIM_IRRIGACOES = 'true'` no terminal antes de `npm.cmd run mqtt:simulate`.
 3. Com Bearer JWT, envie `POST /api/v1/dispositivos/:id/zonas/:zonaId/sincronizacao` com:
 
@@ -111,11 +144,11 @@ A calibração deve coincidir com a da zona (ou ambas null). O backend acrescent
   "modo": "SIMULACAO_IRRIGACAO",
   "intervaloLeituraSegundos": 2,
   "automacaoHabilitada": false,
-  "calibracaoReservatorio": {"distanciaVazioCm": 30, "distanciaCheioCm": 5}
+  "calibracaoReservatorio": null
 }
 ```
 
-Use as distâncias cadastradas na zona. No modo simulado o backend guarda a planta, o perfil, a versão e seus parâmetros em `dados.irrigacao` e publica o mesmo objeto como `irrigacao` no MQTT. Dispositivo físico recebe `409` se a simulação for solicitada. Se faltar calibração, planta ativa, vínculo ou perfil compatível e validado, o backend envia `modo: MONITORAMENTO`, sem parâmetros de irrigação, e expõe `dados.motivoMonitoramento` na API. O modo omitido mantém o contrato anterior de monitoramento.
+Para zonas com o padrão do sensor de nível, envie `calibracaoReservatorio: null`. Em cadastros anteriores, envie o mesmo valor de `calibracao` da zona ou salve a zona pelo formulário para adotar o padrão. No modo simulado o backend guarda a planta, o perfil, a versão e seus parâmetros em `dados.irrigacao` e publica o mesmo objeto como `irrigacao` no MQTT. Dispositivo físico recebe `409` se a simulação for solicitada. Se faltar planta ativa, vínculo ou perfil compatível e validado, o backend envia `modo: MONITORAMENTO`, sem parâmetros de irrigação, e expõe `dados.motivoMonitoramento` na API. O modo omitido mantém o contrato anterior de monitoramento.
 
 4. Consulte `GET /api/v1/dispositivos/:id/zonas/:zonaId/configuracao` até o ID enviado ficar `CONFIRMADA`. O simulador gera uma leitura inicial acima da mínima, depois uma abaixo da mínima. Com a opção de irrigação ativa, inicia um ciclo se o intervalo desde o fim da rega anterior tiver passado. A execução dura até dois segundos, limitada pela duração máxima do perfil. A leitura seguinte representa o alvo da configuração. As leituras são roteirizadas para a demonstração.
 5. Consulte `GET /api/v1/plantas/:id/irrigacoes` para conferir `configuracaoId` e `configuracaoSnapshot.irrigacao`. O histórico unificado e o dashboard mostram o ID e a versão do perfil usados. Editar o perfil não altera a cópia registrada. Depois de editar, sincronize novamente: enquanto a revisão do vínculo estiver pendente, o dispositivo receberá monitoramento. A edição não envia uma configuração automaticamente.
@@ -150,7 +183,7 @@ Para vincular pela planta, envie `{"dispositivoId":"UUID_DO_DISPOSITIVO","zonaId
 
 O `DELETE /plantas/:id/zona` não recebe corpo. Retorna `204` inclusive se a planta já estiver sem zona, e `404` se ela não existir ou pertencer a outro usuário. O dono pode liberar vínculos mesmo com planta ou dispositivo arquivado. Apenas o vínculo atual é removido; o histórico continua associado à planta original.
 
-Para renomear uma zona sem alterar o restante, envie `{"nome":"Vaso da varanda"}` ao `PATCH /dispositivos/:id/zonas/:zonaId`. São aceitos `nome`, `plantaId` e `calibracao`, com pelo menos um campo. `plantaId: null` desfaz o vínculo e `calibracao: null` limpa a calibração. Ao enviar uma calibração, informe as duas distâncias: o objeto é substituído por inteiro. Planta já vinculada a outra zona retorna `409`; zona fora do dispositivo ou recursos indisponíveis ao usuário retornam `404`.
+Para renomear uma zona sem alterar o restante, envie `{"nome":"Vaso da varanda"}` ao `PATCH /dispositivos/:id/zonas/:zonaId`. São aceitos `nome`, `plantaId` e `calibracao`, com pelo menos um campo. `plantaId: null` desfaz o vínculo e `calibracao: null` ativa o padrão do sensor de nível nas novas leituras ADC. Calibrações legadas continuam aceitas para compatibilidade: o objeto é substituído por inteiro. Planta já vinculada a outra zona retorna `409`; zona fora do dispositivo ou recursos indisponíveis ao usuário retornam `404`.
 
 ## Broker privado e hardware
 

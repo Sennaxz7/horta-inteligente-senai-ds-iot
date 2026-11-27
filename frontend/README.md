@@ -48,9 +48,11 @@ Entre no script com a conta da apresentação. Ele prepara **Alface da bandeja**
 
 Abra **Dashboard** ou a aba **Histórico** da alface do vaso, da couve ou do repolho para acompanhar as leituras e regas simuladas. O Dashboard e a primeira página do Histórico atualizam automaticamente. Para demonstrar a troca de perfil, registre o crescimento da alface da bandeja e confira o novo padrão na aba **Irrigação**. Pressione Ctrl+C no terminal do script para encerrar os simuladores.
 
+As zonas novas usam o padrão do sensor de nível, sem informar ADC no cadastro. O backend usa a mediana das últimas cinco leituras: **até 3210 ADC indica reservatório baixo**, acima disso indica nível adequado. `null` representa ausência de leitura. Na inicialização, usa as amostras disponíveis até completar cinco; após uma falha, reinicia a janela. O Dashboard e os históricos mostram o estado; em **Dispositivos → Eventos → Leituras**, também aparecem mediana e número de amostras. O limite 3210 é uma referência do protótipo, pendente de validação física. Para atualizar uma zona anterior, abra **Dispositivos → Zonas → Editar zona**, salve e sincronize; o roteiro de demonstração atualiza suas próprias zonas automaticamente.
+
 ### Configuração manual
 
-Crie uma planta com espécie e fase, crie e valide um perfil compatível e cadastre um dispositivo simulado. No dispositivo, crie uma zona calibrada. Na aba **Irrigação** da planta, vincule a zona e o perfil. Inicie o [simulador MQTT](../docs/mqtt.md#demonstração-de-irrigação-com-perfil) com os IDs do dispositivo e da zona. Na aba **Configuração** do dispositivo, selecione **Irrigação simulada** e sincronize. A confirmação é consultada enquanto estiver pendente. Acompanhe a execução no histórico da planta e no dashboard. A automação física permanece desabilitada.
+Crie uma planta com espécie e fase, crie e valide um perfil compatível e cadastre um dispositivo simulado. No dispositivo, crie uma zona; o padrão do sensor já estará definido. Na aba **Irrigação** da planta, vincule a zona e o perfil. Inicie o [simulador MQTT](../docs/mqtt.md#demonstração-de-irrigação-com-perfil) com os IDs do dispositivo e da zona. Na aba **Configuração** do dispositivo, selecione **Irrigação simulada** e sincronize. A confirmação é consultada enquanto estiver pendente. Acompanhe a execução no histórico da planta e no dashboard. A automação física permanece desabilitada.
 
 ## Build
 

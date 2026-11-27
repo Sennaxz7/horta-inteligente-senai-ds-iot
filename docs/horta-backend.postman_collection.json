@@ -1647,7 +1647,7 @@
             "description": "Resposta esperada: 201.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nome\": \"Vaso da bancada\",\n  \"calibracao\": {\n    \"distanciaVazioCm\": 30,\n    \"distanciaCheioCm\": 5\n  }\n}",
+              "raw": "{\n  \"nome\": \"Vaso da bancada\",\n  \"calibracao\": null\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1710,7 +1710,7 @@
             "description": "Resposta esperada: 200. Execute antes de vincular a planta, pois este PUT limpa o vínculo existente.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nome\": \"Zona de demonstração\",\n  \"calibracao\": {\n    \"distanciaVazioCm\": 30,\n    \"distanciaCheioCm\": 5\n  },\n  \"plantaId\": null\n}",
+              "raw": "{\n  \"nome\": \"Zona de demonstração\",\n  \"calibracao\": null,\n  \"plantaId\": null\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1813,7 +1813,7 @@
             "description": "Resposta esperada: 422 (VALIDATION_ERROR). A API aceita apenas false neste campo.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"intervaloLeituraSegundos\": 2,\n  \"automacaoHabilitada\": true,\n  \"calibracaoReservatorio\": {\n    \"distanciaVazioCm\": 30,\n    \"distanciaCheioCm\": 5\n  }\n}",
+              "raw": "{\n  \"intervaloLeituraSegundos\": 2,\n  \"automacaoHabilitada\": true,\n  \"calibracaoReservatorio\": null\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1849,10 +1849,10 @@
                 "value": "application/json"
               }
             ],
-            "description": "Resposta esperada: 409 (CALIBRATION_MISMATCH). A zona cadastrada usa 30 cm no vazio.",
+            "description": "Resposta esperada: 409 (CALIBRATION_MISMATCH). A zona cadastrada usa o padrão do sensor de nível (calibracao null).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"intervaloLeituraSegundos\": 2,\n  \"automacaoHabilitada\": false,\n  \"calibracaoReservatorio\": {\n    \"distanciaVazioCm\": 40,\n    \"distanciaCheioCm\": 5\n  }\n}",
+              "raw": "{\n  \"intervaloLeituraSegundos\": 2,\n  \"automacaoHabilitada\": false,\n  \"calibracaoReservatorio\": {\n    \"tipo\": \"NIVEL_ANALOGICO\",\n    \"leituraVazio\": 200,\n    \"leituraCheio\": 2800\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1905,7 +1905,7 @@
             "description": "Resposta esperada: 202. Inicie o simulador com os IDs da coleção e o mesmo broker/prefixo da API antes de enviar. HTTP 202 indica que a configuração foi aceita para envio.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"modo\": \"SIMULACAO_IRRIGACAO\",\n  \"intervaloLeituraSegundos\": 2,\n  \"automacaoHabilitada\": false,\n  \"calibracaoReservatorio\": {\n    \"distanciaVazioCm\": 30,\n    \"distanciaCheioCm\": 5\n  }\n}",
+              "raw": "{\n  \"modo\": \"SIMULACAO_IRRIGACAO\",\n  \"intervaloLeituraSegundos\": 2,\n  \"automacaoHabilitada\": false,\n  \"calibracaoReservatorio\": null\n}",
               "options": {
                 "raw": {
                   "language": "json"
