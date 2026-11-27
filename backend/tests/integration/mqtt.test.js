@@ -85,6 +85,28 @@ test("bancada recebe ESP32 fisico sem simular dados e bloqueia eventos de irriga
       medidoEm: new Date().toISOString(), simulado: false, tipo, irrigacaoId: randomUUID() };
     expect(await monitoring.ingest(`${prefix}/${physical.id}/eventos`, Buffer.from(JSON.stringify(event)))).toBe(false);
   }
+  const irrigation = new MqttService({ models, database: db,
+    env: testEnvironment({ MQTT_PREFIX: prefix, MQTT_HARDWARE_MONITORING: "true", MQTT_HARDWARE_IRRIGATION: "true" }) });
+  const irrigationId = randomUUID();
+  const start = { versao: 1, mensagemId: randomUUID(), dispositivoId: physical.id, zonaId: target.id,
+    medidoEm: new Date(Date.now() - 3000).toISOString(), simulado: false,
+    tipo: "IRRIGACAO_INICIADA", irrigacaoId: irrigationId };
+  const end = { ...start, mensagemId: randomUUID(), medidoEm: new Date().toISOString(),
+    tipo: "IRRIGACAO_FINALIZADA", duracaoSegundos: 3, resultado: "CONCLUIDA" };
+  const eventTopic = `${prefix}/${physical.id}/eventos`;
+  expect(await irrigation.ingest(eventTopic, Buffer.from(JSON.stringify({ ...start, irrigacaoId: undefined })))).toBe(false);
+  expect(await irrigation.ingest(eventTopic, Buffer.from(JSON.stringify(start)), { retain: true })).toBe(false);
+  expect(await irrigation.ingest(eventTopic, Buffer.from(JSON.stringify(start)))).toBe(true);
+  expect(await irrigation.ingest(eventTopic, Buffer.from(JSON.stringify(end)))).toBe(true);
+  expect(await irrigation.ingest(eventTopic, Buffer.from(JSON.stringify(end)))).toBe(false);
+  const events = (await api("get", `/dispositivos/${physical.id}/eventos`, 200)).body;
+  expect(events.meta.total).toBe(2);
+  const irrigations = (await api("get", `/plantas/${plant.id}/irrigacoes`, 200)).body.data;
+  expect(irrigations).toHaveLength(1);
+  expect(irrigations[0]).toMatchObject({ irrigacaoId: irrigationId, simulado: false,
+    resultado: "CONCLUIDA", duracaoSegundos: 3, inicioAusente: false });
+  const plantEvents = (await api("get", `/plantas/${plant.id}/historico?tipo=IRRIGACAO`, 200)).body.data;
+  expect(plantEvents.some(item => item.dados.irrigacaoId === irrigationId)).toBe(true);
   const config = await models.ConfiguracaoMqtt.create({ dispositivoId: physical.id, zonaId: target.id,
     dados: { modo: "MONITORAMENTO" }, status: "ENVIADA" });
   const ack = { versao: 1, mensagemId: randomUUID(), dispositivoId: physical.id, zonaId: target.id,
@@ -114,20 +136,20 @@ test("sensor de nível usa mediana padrão sem calibração, isola zonas e expõ
   };
   await send(4095, -1, anotherZone.id);
   let result;
-  for (const [i, raw] of [3200, 3210, 3900, 3205, 3215].entries()) {
+  for (const [i, raw] of [440, 450, 3900, 445, 455].entries()) {
     result = await send(raw, i);
-    if (i === 0) expect(result.saved.dados.nivelAguaMediana).toBe(3200);
+    if (i === 0) expect(result.saved.dados.nivelAguaMediana).toBe(440);
   }
-  expect(result.saved.dados).toMatchObject({ nivelAguaMediana: 3210, amostrasNivelAgua: 5,
+  expect(result.saved.dados).toMatchObject({ nivelAguaMediana: 450, amostrasNivelAgua: 5,
     estadoReservatorio: "BAIXO", nivelAguaPercentual: null, nivelAguaValido: true });
   expect(await service.ingest(result.topic, Buffer.from(JSON.stringify(result.data)))).toBe(false);
   const history = (await api("get", `/plantas/${plant.id}/historico?tipo=LEITURA`, 200)).body.data;
   expect(history).toHaveLength(5);
-  expect(history[0].dados).toMatchObject({ nivelAguaBruto: 3215, nivelAguaMediana: 3210,
+  expect(history[0].dados).toMatchObject({ nivelAguaBruto: 455, nivelAguaMediana: 450,
     amostrasNivelAgua: 5, estadoReservatorio: "BAIXO" });
   const dashboard = (await api("get", "/dashboard", 200)).body.data;
   expect(dashboard.ultimasLeituras.find(item => item.plantaId === plant.id)).toMatchObject({
-    nivelAguaMediana: 3210, amostrasNivelAgua: 5, estadoReservatorio: "BAIXO", nivelAguaPercentual: null,
+    nivelAguaMediana: 450, amostrasNivelAgua: 5, estadoReservatorio: "BAIXO", nivelAguaPercentual: null,
   });
   const fault = await send(null, 5);
   expect(fault.saved.dados).toMatchObject({ nivelAguaMediana: null, amostrasNivelAgua: 0,

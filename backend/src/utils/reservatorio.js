@@ -1,5 +1,5 @@
 // Padrão do protótipo. O limite ainda precisa ser validado com o sensor físico.
-const LIMITE_RESERVATORIO_BAIXO = 3210;
+const LIMITE_RESERVATORIO_BAIXO = 450;
 const JANELA_NIVEL_AGUA = 5;
 
 function resumirNivelAgua(leituras) {

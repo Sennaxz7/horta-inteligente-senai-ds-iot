@@ -63,12 +63,12 @@ test("JSON inválido, payload grande e tópicos estranhos não acessam banco", a
   for (const [topic, payload] of [["outro/id/sensores", "{}"], [`${service.env.MQTT_PREFIX}/id/sensores`, "{"], [`${service.env.MQTT_PREFIX}/id/sensores`, "x".repeat(16385)]]) expect(await service.ingest(topic, Buffer.from(payload))).toBe(false);
 });
 
-test("mediana do exemplo ignora o pico e considera o limite 3210 como reservatório baixo", () => {
-  const readings = [3200, 3210, 3900, 3205, 3215];
-  expect(resumirNivelAgua(readings)).toEqual({ nivelAguaMediana: 3210, amostrasNivelAgua: 5,
+test("mediana do exemplo ignora o pico e considera o limite 450 como reservatório baixo", () => {
+  const readings = [440, 450, 3900, 445, 455];
+  expect(resumirNivelAgua(readings)).toEqual({ nivelAguaMediana: 450, amostrasNivelAgua: 5,
     estadoReservatorio: "BAIXO", nivelAguaPercentual: null, nivelAguaValido: true });
-  expect(readings).toEqual([3200, 3210, 3900, 3205, 3215]);
-  expect(resumirNivelAgua([3211]).estadoReservatorio).toBe("NORMAL");
+  expect(readings).toEqual([440, 450, 3900, 445, 455]);
+  expect(resumirNivelAgua([451]).estadoReservatorio).toBe("NORMAL");
   expect(resumirNivelAgua([0]).estadoReservatorio).toBe("BAIXO");
   expect(resumirNivelAgua([4095]).estadoReservatorio).toBe("NORMAL");
 });
@@ -83,4 +83,13 @@ test("janela usa apenas cinco amostras, inicia com as disponíveis e reinicia ap
     expect(resumirNivelAgua([3500, invalid, 3200])).toMatchObject({ nivelAguaMediana: 3200, amostrasNivelAgua: 1 });
   }
   expect(resumirNivelAgua([]).estadoReservatorio).toBe("SEM_LEITURA");
+});
+
+
+test("regas fisicas de bancada exigem opt-in explicito e nao permitem producao", () => {
+  expect(testEnvironment().MQTT_HARDWARE_IRRIGATION).toBe(false);
+  expect(testEnvironment({ MQTT_HARDWARE_MONITORING: "true", MQTT_HARDWARE_IRRIGATION: "true" }).MQTT_HARDWARE_IRRIGATION).toBe(true);
+  for (const overrides of [{ MQTT_HARDWARE_MONITORING: "false" }, { NODE_ENV: "production" }, { MQTT_TEST_MODE: "false" }]) {
+    expect(() => testEnvironment({ MQTT_HARDWARE_MONITORING: "true", MQTT_HARDWARE_IRRIGATION: "true", ...overrides })).toThrow();
+  }
 });

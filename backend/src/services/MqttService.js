@@ -83,7 +83,9 @@ class MqttService {
     if (this.env.MQTT_TEST_MODE && !data.simulado) {
       const monitoramento = ["sensores", "status", "config/ack"].includes(type) ||
         (type === "eventos" && ["FALHA_SENSOR", "RESERVATORIO_BAIXO"].includes(data.tipo));
-      if (!this.env.MQTT_HARDWARE_MONITORING || !monitoramento) return false;
+      const regaBancada = this.env.MQTT_HARDWARE_IRRIGATION && type === "eventos" &&
+        ["IRRIGACAO_INICIADA", "IRRIGACAO_FINALIZADA"].includes(data.tipo) && data.irrigacaoId && !data.configuracaoId;
+      if (!this.env.MQTT_HARDWARE_MONITORING || (!monitoramento && !regaBancada)) return false;
     }
     return this.database.transaction(async transaction => {
       const device = await this.models.Dispositivo.findOne({ where: { id: deviceId, arquivadoEm: null }, transaction, lock: transaction.LOCK.UPDATE });

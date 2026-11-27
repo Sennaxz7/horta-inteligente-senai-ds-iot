@@ -68,6 +68,7 @@ function readEnvironment(source = process.env) {
     MQTT_ENABLED: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
     MQTT_TEST_MODE: z.enum(["true", "false"]).default("true").transform(v => v === "true"),
     MQTT_HARDWARE_MONITORING: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
+    MQTT_HARDWARE_IRRIGATION: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
     MQTT_URL: z.string().url().refine(v => {
       const url = new URL(v);
       return ["mqtt:", "mqtts:"].includes(url.protocol) && !url.username && !url.password;
@@ -90,6 +91,9 @@ function readEnvironment(source = process.env) {
   });
 
   const parsed = schema.superRefine((env, ctx) => {
+    if (env.MQTT_HARDWARE_IRRIGATION && (!env.MQTT_HARDWARE_MONITORING || !env.MQTT_TEST_MODE || env.NODE_ENV === "production")) {
+      ctx.addIssue({ code: "custom", path: ["MQTT_HARDWARE_IRRIGATION"], message: "Registro de regas físicas de bancada exige monitoramento e modo de teste fora de produção." });
+    }
     if (env.MQTT_HARDWARE_MONITORING && (!env.MQTT_TEST_MODE || env.NODE_ENV === "production")) {
       ctx.addIssue({ code: "custom", path: ["MQTT_HARDWARE_MONITORING"], message: "Monitoramento de bancada exige modo de teste fora de produção." });
     }
