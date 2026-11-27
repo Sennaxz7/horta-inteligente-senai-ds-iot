@@ -27,7 +27,7 @@ Inicie a API (`npm.cmd start`) e aguarde `MQTT: assinaturas ativas.`. Em outro P
 .\scripts\mqtt-demo.ps1
 ```
 
-O roteiro pede login de um usuário já cadastrado, cria dispositivo/zona e mostra os comandos para iniciar o simulador em um terceiro terminal. Depois publica uma configuração, espera o ACK e mostra as últimas leituras. O sensor de nível usa a mediana de até cinco leituras e o limite padrão de 3210 ADC para indicar reservatório baixo. Não é necessário manter o broker local aberto ao usar o servidor público.
+O roteiro pede login de um usuário já cadastrado, cria dispositivo/zona e mostra os comandos para iniciar o simulador em um terceiro terminal. Depois publica uma configuração, espera o ACK e mostra as últimas leituras. O sensor de nível usa a mediana de até cinco leituras e o limite padrão de 450 ADC para indicar reservatório baixo. Não é necessário manter o broker local aberto ao usar o servidor público.
 
 Cada dispositivo tem UUID criado pela API. O antigo nome `esp32-teste` e os JSONs reduzidos dos primeiros exercícios não atendem ao contrato completo abaixo. O simulador já envia todos os campos.
 
@@ -88,15 +88,15 @@ O componente adotado é uma placa com trilhas expostas e saída analógica de n�
 
 O cadastro de zona não pede pontos de vazio e cheio nem valores ADC. Basta enviar `{"nome":"Couve"}`; `calibracao: null` significa usar o padrão do sensor de nível para as novas leituras ADC.
 
-O backend aplica o limite fixo **3210 ADC** à **mediana das últimas cinco leituras da mesma zona e dispositivo**, incluindo a atual. O limite é uma referência definida para este protótipo a partir do exemplo fornecido pelo usuário, e precisa ser validado com o sensor físico.
+O backend aplica o limite fixo **450 ADC** à **mediana das últimas cinco leituras da mesma zona e dispositivo**, incluindo a atual. O limite é uma referência definida para este protótipo a partir do exemplo fornecido pelo usuário, e precisa ser validado com o sensor físico.
 
 | Mediana ADC | Estado |
 | --- | --- |
-| Menor ou igual a 3210 | `BAIXO` — Reservatório baixo |
-| Maior que 3210 | `NORMAL` — Nível adequado |
+| Menor ou igual a 450 | `BAIXO` — Reservatório baixo |
+| Maior que 450 | `NORMAL` — Nível adequado |
 | Leitura atual ausente (`null`) | `SEM_LEITURA` |
 
-Exemplo: `[3200, 3210, 3900, 3205, 3215]`, ordenadas como `[3200, 3205, 3210, 3215, 3900]`, produzem **mediana 3210 → reservatório baixo**. A mediana é a leitura central após ordenar; 3210 é o limite fixo de comparação, não uma média recalculada que substitui esse limite.
+Exemplo: `[440, 450, 3900, 445, 455]`, ordenadas como `[440, 445, 450, 455, 3900]`, produzem **mediana 450 → reservatório baixo**. A mediana é a leitura central após ordenar; 450 é o limite fixo de comparação, não uma média recalculada que substitui esse limite.
 
 Na inicialização, usa as amostras disponíveis até completar cinco; com quantidade par, usa a média dos dois valores centrais. Uma leitura ausente reinicia a janela. Zero ADC é uma leitura válida e indica nível baixo. Mensagens duplicadas não entram novamente. Mensagens atrasadas usam apenas medições anteriores ou simultâneas à sua data e não alteram os registros já calculados. A janela é recuperada do banco após reiniciar a API.
 
@@ -104,8 +104,8 @@ O backend acrescenta aos dados salvos:
 
 ```json
 {
-  "nivelAguaBruto": 3215,
-  "nivelAguaMediana": 3210,
+  "nivelAguaBruto": 455,
+  "nivelAguaMediana": 450,
   "amostrasNivelAgua": 5,
   "estadoReservatorio": "BAIXO",
   "nivelAguaValido": true,
@@ -117,7 +117,7 @@ O Dashboard e os históricos exibem o estado. O histórico do dispositivo també
 
 Para testar, publique cinco mensagens no tópico `{prefixo}/{dispositivoId}/sensores`, com o envelope completo descrito acima. Altere `mensagemId` e `medidoEm` a cada mensagem e envie os valores do exemplo em `nivelAguaBruto`. O simulador já gera essa sequência, seguida de cinco valores acima do limite, repetindo o ciclo.
 
-As calibrações anteriores permanecem aceitas na API para compatibilidade. Leituras novas com `nivelAguaBruto` sempre usam a mediana e o limite 3210, mesmo que a zona tenha pontos ADC antigos. As zonas ultrassônicas anteriores mantêm a interpretação de `distanciaAguaCm`. Para passar uma zona anterior ao padrão, abra **Dispositivos → Zonas → Editar zona**, salve e sincronize novamente. O script `demo-hortalicas.ps1` faz essa atualização somente nas suas zonas de demonstração. Os históricos já persistidos mantêm seus valores.
+As calibrações anteriores permanecem aceitas na API para compatibilidade. Leituras novas com `nivelAguaBruto` sempre usam a mediana e o limite 450, mesmo que a zona tenha pontos ADC antigos. As zonas ultrassônicas anteriores mantêm a interpretação de `distanciaAguaCm`. Para passar uma zona anterior ao padrão, abra **Dispositivos → Zonas → Editar zona**, salve e sincronize novamente. O script `demo-hortalicas.ps1` faz essa atualização somente nas suas zonas de demonstração. Os históricos já persistidos mantêm seus valores.
 
 ### Configuração
 
@@ -191,7 +191,7 @@ Para renomear uma zona sem alterar o restante, envie `{"nome":"Vaso da varanda"}
 
 O programa de monitoramento está em [firmware/esp32_mqtt_monitoramento](../firmware/esp32_mqtt_monitoramento/README.md). Publica `simulado: false`, `umidadeSoloBruta`, `umidadeSoloPercentual` (índice relativo) e `nivelAguaBruto`, com QoS 1. O cadastro deve ser **Dispositivo físico**. O backend marca a escala do solo como `RELATIVA_CALIBRADA` quando recebe ADC bruto de um dispositivo físico. Essa escala não equivale às escalas dos perfis agronômicos.
 
-Para essa bancada, habilite `MQTT_ENABLED=true`, `MQTT_TEST_MODE=true` e `MQTT_HARDWARE_MONITORING=true`, mantendo a URL e o prefixo compartilhados pela placa e pelo backend. A opção de monitoramento é desabilitada por padrão e só funciona fora de produção. Ela aceita leituras, status, ACKs e alertas de sensores físicos; recusa eventos de irrigação física. As configurações continuam exigindo `automacaoHabilitada: false` e o programa não aciona relé ou bomba. O broker público não autentica a origem dos dados. Reinicie a API após alterar o `.env`.
+Para essa bancada, habilite `MQTT_ENABLED=true`, `MQTT_TEST_MODE=true` e `MQTT_HARDWARE_MONITORING=true`, mantendo a URL e o prefixo compartilhados pela placa e pelo backend. A opção de monitoramento é desabilitada por padrão e só funciona fora de produção. Ela aceita leituras, status, ACKs e alertas de sensores físicos. Para registrar regas de bancada iniciadas localmente no Serial, habilite também `MQTT_HARDWARE_IRRIGATION=true`; sem essa opção, eventos de irrigação física continuam recusados. As configurações continuam exigindo `automacaoHabilitada: false`. O firmware permite um pulso manual de até 3 segundos no GPIO26 (LOW liga), iniciado por `r` e interrompido por `p`, com intervalo mínimo de 60 segundos. Não há comando remoto MQTT de acionamento. Veja as condições de partida e o roteiro no [guia do firmware](../firmware/esp32_mqtt_monitoramento/README.md#teste-real-de-bomba-e-registro-no-frontend). O broker público não autentica a origem dos dados. Reinicie a API após alterar o `.env`.
 
 ### Instalação com broker privado
 

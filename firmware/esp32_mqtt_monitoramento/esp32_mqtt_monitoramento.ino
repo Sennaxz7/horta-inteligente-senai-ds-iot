@@ -3,6 +3,7 @@
 #include <MQTT.h>
 #include <ArduinoJson.h>
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <time.h>
 
 #if !defined(CONFIG_IDF_TARGET_ESP32)
@@ -15,14 +16,18 @@
 #include "config.exemplo.h"
 #endif
 
-// Monitoramento apenas: nenhum pino de rele e configurado ou acionado.
+// Rega de bancada iniciada SOMENTE pelo comando local 'r' no Serial.
+// Rele confirmado ativo em LOW, IN1=GPIO26; use COM/NO para a bomba.
 // Solo: VCC=3V3, GND=GND, AOUT=D34. Nivel: +=3V3, -=GND, S=D35.
 constexpr uint8_t PINO_SOLO = 34;
 constexpr uint8_t PINO_NIVEL = 35;
 constexpr size_t JANELA = 5;
 constexpr float INICIAR_REGA_ADC = 2700.0f;
 constexpr float ENCERRAR_REGA_ADC = 2533.0f;
-constexpr float RESERVATORIO_BAIXO_ADC = 3210.0f;
+constexpr float RESERVATORIO_BAIXO_ADC = 450.0f;
+constexpr uint8_t PINO_RELE = 26;
+constexpr uint32_t DURACAO_TESTE_MS = 3000;
+constexpr uint32_t INTERVALO_TESTES_MS = 60000;
 constexpr size_t CAPACIDADE_FILA = 16;
 
 struct JanelaLeituras {
@@ -61,6 +66,17 @@ char clienteId[48];
 uint32_t intervaloMs = 5000;
 uint32_t ultimaLeitura = 0, tentativaWifi = 0, tentativaMqtt = 0, ultimoAvisoHora = 0;
 bool configurado = false, solicitaRega = false;
+bool regando = false, jaRegou = false;
+volatile bool tempoRegaEsgotado = false;
+esp_timer_handle_t timerRega = nullptr;
+uint32_t inicioRega = 0, fimUltimaRega = 0, ultimaProtecao = 0;
+String irrigacaoAtual;
+
+void desligarPorTempo(void *) {
+  // Executado pela tarefa do timer, mesmo se a rede bloquear o loop.
+  digitalWrite(PINO_RELE, HIGH);
+  tempoRegaEsgotado = true;
+}
 
 bool uuidValido(const char *id) {
   if (!id || strlen(id) != 36) return false;
@@ -122,6 +138,81 @@ void enfileirar(const char *sufixo, const String &payload) {
     Serial.println("Fila cheia: leitura mais antiga descartada.");
   }
   fila[quantidadeFila++] = Publicacao{String(sufixo), payload};
+}
+
+void publicarEventoRega(const char *tipo, bool falha = false, const char *motivo = nullptr) {
+  JsonDocument documento;
+  envelope(documento);
+  documento["zonaId"] = ZONA_ID;
+  documento["tipo"] = tipo;
+  documento["irrigacaoId"] = irrigacaoAtual;
+  if (!strcmp(tipo, "IRRIGACAO_FINALIZADA")) {
+    // O corte do timer pode ocorrer antes do processamento deste registro.
+    documento["duracaoSegundos"] = min(millis() - inicioRega, DURACAO_TESTE_MS) / 1000.0f;
+    documento["resultado"] = falha ? "FALHA" : "CONCLUIDA";
+    if (falha && motivo) documento["motivoFalha"] = motivo;
+  }
+  String texto;
+  serializeJson(documento, texto);
+  enfileirar("eventos", texto);
+}
+
+void finalizarRega(bool falha = false, const char *motivo = nullptr) {
+  digitalWrite(PINO_RELE, HIGH);
+  if (!regando) return;
+  esp_timer_stop(timerRega);
+  regando = false;
+  fimUltimaRega = millis();
+  publicarEventoRega("IRRIGACAO_FINALIZADA", falha, motivo);
+  Serial.println(falha ? "Bomba desligada por bloqueio; fim na fila." : "Bomba desligada; fim da rega na fila.");
+}
+
+void iniciarRegaTeste() {
+  if (regando) return;
+  if (!timerRega || !horaPronta() || !mqtt.connected() ||
+      WiFi.status() != WL_CONNECTED || quantidadeFila > CAPACIDADE_FILA - 2 ||
+      nivel.quantidade < JANELA || millis() - ultimaLeitura > 6000 ||
+      nivel.mediana() <= RESERVATORIO_BAIXO_ADC ||
+      analogRead(PINO_NIVEL) <= RESERVATORIO_BAIXO_ADC) {
+    Serial.println("Rega bloqueada: confira agua (>450 ADC), 5 amostras recentes, rede, NTP e fila.");
+    return;
+  }
+  if (jaRegou && millis() - fimUltimaRega < INTERVALO_TESTES_MS) {
+    Serial.println("Aguarde 60 segundos entre testes de rega.");
+    return;
+  }
+  JsonDocument identidade;
+  envelope(identidade);
+  irrigacaoAtual = identidade["mensagemId"].as<String>();
+  inicioRega = millis();
+  tempoRegaEsgotado = false;
+  // Arma o corte antes de energizar a bomba; falha do timer impede a partida.
+  if (esp_timer_start_once(timerRega, DURACAO_TESTE_MS * 1000ULL) != ESP_OK) {
+    Serial.println("Rega bloqueada: falha ao armar timer.");
+    return;
+  }
+  regando = true;
+  jaRegou = true;
+  digitalWrite(PINO_RELE, LOW);
+  publicarEventoRega("IRRIGACAO_INICIADA");
+  Serial.println("Bomba ligada por ate 3 segundos. Envie p para parar.");
+}
+
+void controlarRega() {
+  if (regando) {
+    if (tempoRegaEsgotado) finalizarRega();
+    else if (WiFi.status() != WL_CONNECTED) finalizarRega(true, "Wi-Fi desconectado");
+    else if (millis() - ultimaProtecao >= 50) {
+      ultimaProtecao = millis();
+      if (analogRead(PINO_NIVEL) <= RESERVATORIO_BAIXO_ADC)
+        finalizarRega(true, "Reservatorio baixo durante a rega");
+    }
+  }
+  while (Serial.available()) {
+    const char comando = Serial.read();
+    if (comando == 'p' || comando == 'P') finalizarRega();
+    else if (comando == 'r' || comando == 'R') iniciarRegaTeste();
+  }
 }
 
 void enviarUmaPendente() {
@@ -220,7 +311,7 @@ void lerSensores() {
   }
   Serial.printf("Solo: %u ADC, mediana %.1f | Nivel: %u ADC, mediana %.1f\n",
     brutoSolo, medianaSolo, brutoNivel, medianaNivel);
-  Serial.printf("Diagnostico: %s; reservatorio %s. Bomba sem acionamento.\n",
+  Serial.printf("Diagnostico: %s; reservatorio %s. Rega somente por comando Serial r.\n",
     solo.quantidade < JANELA ? "aguardando 5 amostras do solo" : solicitaRega ? "solo solicita rega" : "solo sem solicitacao",
     medianaNivel <= RESERVATORIO_BAIXO_ADC ? "BAIXO" : "ADEQUADO");
   if (!horaPronta()) { Serial.println("Leitura somente no Serial: aguardando horario NTP."); return; }
@@ -273,9 +364,18 @@ void manterConexoes() {
 }
 
 void setup() {
+  digitalWrite(PINO_RELE, HIGH);
+  pinMode(PINO_RELE, OUTPUT);
   Serial.begin(115200);
   delay(1000);
-  Serial.println("ESP32 MQTT - sensores reais, monitoramento sem rele/bomba.");
+  Serial.println("ESP32 MQTT - sensores reais. r: rega de 3s; p: parar. Intervalo minimo: 60s.");
+  esp_timer_create_args_t argumentosTimer = {};
+  argumentosTimer.callback = desligarPorTempo;
+  argumentosTimer.name = "corte_bomba";
+  if (esp_timer_create(&argumentosTimer, &timerRega) != ESP_OK) {
+    timerRega = nullptr;
+    Serial.println("Timer indisponivel: acionamento da bomba bloqueado.");
+  }
   configurado = uuidValido(DISPOSITIVO_ID) && uuidValido(ZONA_ID) &&
     strcmp(WIFI_NOME, "NOME_DO_WIFI_2_4_GHZ") && strlen(WIFI_NOME) &&
     strlen(MQTT_PREFIXO) <= 150 && strlen(MQTT_PREFIXO) &&
@@ -310,6 +410,10 @@ void setup() {
 
 void loop() {
   if (!configurado) { delay(1000); return; }
+  controlarRega();
+  // Durante o pulso, evita chamadas de rede que podem bloquear. O timer corta
+  // independentemente do loop. Inicio/fim sao enviados em seguida, com QoS 1.
+  if (regando) { delay(2); return; }
   manterConexoes();
   if (mqtt.connected()) mqtt.loop();
   aplicarConfiguracaoPendente();

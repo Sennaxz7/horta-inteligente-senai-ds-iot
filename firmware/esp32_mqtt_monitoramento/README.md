@@ -1,6 +1,6 @@
-# ESP32 físico com MQTT — teste de monitoramento
+# ESP32 físico com MQTT — monitoramento e rega de bancada
 
-Programa para o ESP32 clássico de 30 pinos mostrado na conversa. Publica leituras reais (`simulado: false`) e recebe configurações de monitoramento do backend. Este programa não configura saídas de relé nem aciona bomba. Durante este teste, mantenha o relé e a bomba desconectados da placa e alimente o ESP32 pelo USB.
+Programa para o ESP32 clássico de 30 pinos mostrado na conversa. Publica leituras reais (`simulado: false`) e recebe configurações de monitoramento do backend. O GPIO26 controla um relé ativo em LOW. A bomba inicia somente pelo comando local `r` no Monitor Serial; `p` interrompe. Cada teste dura até 3 segundos, com intervalo mínimo de 60 segundos após o término. O programa inicia com a saída HIGH (desligada). Não há partida automática pelo solo nem comando remoto de bomba por MQTT.
 
 ## Ligações dos sensores
 
@@ -29,7 +29,7 @@ MQTT_URL=mqtt://broker.mqtt.cool:1883
 MQTT_PREFIX=senai/mateu-horta-7c91
 ```
 
-Essa opção aceita sensores, status, ACKs e alertas de sensores de dispositivos físicos. Eventos de irrigação física são recusados nesse modo. `automacaoHabilitada` permanece obrigatoriamente false. A opção só funciona fora de produção e com `MQTT_TEST_MODE=true`; o modo real com broker privado mantém seus requisitos de TLS e credenciais.
+Essa opção aceita sensores, status, ACKs e alertas de sensores de dispositivos físicos. Por padrão, eventos de irrigação física são recusados nesse modo. Para registrar os pulsos locais descritos abaixo, habilite também `MQTT_HARDWARE_IRRIGATION=true`. Essa opção exige monitoramento e modo de teste fora de produção; não habilita acionamento remoto. `automacaoHabilitada` permanece obrigatoriamente false. A opção só funciona fora de produção e com `MQTT_TEST_MODE=true`; o modo real com broker privado mantém seus requisitos de TLS e credenciais.
 
 O broker público não autentica a origem das mensagens e qualquer cliente pode publicar nesses tópicos. Use essa conexão para o ensaio de monitoramento. A publicação confirmada pelo broker não comprova que o backend aceitou ou gravou a mensagem; confira a API ou a interface.
 
@@ -102,7 +102,7 @@ Exemplo ilustrativo de uma leitura; os UUIDs e o horário são gerados/preenchid
 
 A umidade usa o índice relativo `(ADC - 2898) / (1457 - 2898) × 100`, com pontos médios dos intervalos seco e recém-molhado informados pelo usuário. Fora dessa faixa, o percentual é null, preservando a leitura bruta. O backend registra a escala `RELATIVA_CALIBRADA`. Esse índice não equivale à umidade volumétrica dos perfis agronômicos. ADC zero é um número válido; o firmware não consegue detectar confiavelmente um sensor desconectado somente pelo ADC.
 
-O Serial também mostra a mediana de cinco amostras de solo e a indicação de rega: acima de 2700 solicita; até 2533 encerra; entre os limites mantém a indicação anterior. Esses limites não acionam relé. Para o reservatório, mediana até 3210 indica baixo. No início, o reservatório usa as amostras disponíveis. O backend calcula a mediana do nível com as leituras brutas efetivamente recebidas; durante falhas de rede, ela pode diferir temporariamente da mediana local.
+O Serial também mostra a mediana de cinco amostras de solo e a indicação de rega: acima de 2700 solicita; até 2533 encerra; entre os limites mantém a indicação anterior. Esses limites não acionam relé. Para o reservatório, mediana até 450 indica baixo. No início, o reservatório usa as amostras disponíveis. O backend calcula a mediana do nível com as leituras brutas efetivamente recebidas; durante falhas de rede, ela pode diferir temporariamente da mediana local.
 
 Após conectar, no frontend abra **Dispositivos → seu ESP32 → Configuração**, selecione a zona, escolha **Monitoramento** e sincronize. O firmware só aceita monitoramento, automação false, intervalo inteiro de 2 a 86400 segundos e `calibracaoReservatorio: null`. Para zonas com calibração anterior, salve a zona no formulário para aplicar o padrão e sincronize de novo. A API deverá mostrar a configuração **CONFIRMADA** após receber o ACK positivo da placa.
 
@@ -120,7 +120,7 @@ Após conectar, no frontend abra **Dispositivos → seu ESP32 → Configuração
 | --- | --- |
 | Sensor no solo seco | ADC próximo ao ensaio anterior; Serial indica rega após cinco amostras acima de 2700 |
 | Sensor no substrato umedecido | ADC diminui; até 2533 encerra a indicação |
-| Pouca e bastante água no reservatório | ADC e mediana variam; confira se 3210 distingue os estados reais antes de usar esse limite em controle físico |
+| Pouca e bastante água no reservatório | ADC e mediana variam; confira se 450 distingue os estados reais antes de usar esse limite em controle físico |
 | Wi-Fi ou broker indisponível | Tentativas espaçadas; leituras com horário válido entram na fila limitada |
 | Reconexão | Reassina configuração, publica ONLINE atual e reenvia pendências com os mesmos UUIDs e horários |
 | Sincronização em MONITORAMENTO | ACK positivo e configuração CONFIRMADA na API |
@@ -137,3 +137,16 @@ O firmware foi compilado para `esp32:esp32:esp32` com o pacote e bibliotecas aci
 - [Arduino-ESP32 Wi-Fi](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/wifi.html)
 - [MQTT 256dpi: QoS, callback e API](https://github.com/256dpi/arduino-mqtt)
 - [ArduinoJson](https://arduinojson.org/)
+
+
+## Teste real de bomba e registro no frontend
+
+1. Use o módulo já testado, com IN1 no GPIO26 e acionamento LOW. JD-VCC usa 5 V; com VCC em 3,3 V, o jumper que une as alimentações deve estar removido. Os contatos COM/NO comutam a fonte da bomba de 12 V CC, conforme a montagem validada. O ESP32 não alimenta a bomba.
+2. No `backend/.env`, habilite `MQTT_HARDWARE_MONITORING=true` e `MQTT_HARDWARE_IRRIGATION=true`, mantendo `MQTT_ENABLED=true`, `MQTT_TEST_MODE=true` e `NODE_ENV=development`. Reinicie a API. Use o mesmo broker e prefixo nos dois lados.
+3. Vincule a planta à zona antes do teste. Registros anteriores não são associados retroativamente.
+4. Grave este firmware no ESP32. Abra o Monitor Serial em **115200 baud**. Aguarde Wi-Fi, NTP, MQTT e cinco leituras de nível. O sensor deve ter mediana e leitura atual **acima de 450 ADC**; a última leitura deve ter no máximo seis segundos. Mantenha o intervalo de monitoramento em cinco segundos.
+5. Envie **r** no Serial. A bomba liga por até **3 segundos**. Envie **p** para interromper antes. Uma leitura de nível até 450 durante o pulso ou perda de Wi-Fi interrompe e registra falha. Um timer independente das chamadas MQTT corta a saída no limite de tempo. O intervalo de 60 segundos é contado em RAM; reiniciar a placa reinicia esse intervalo.
+6. Após desligar, a placa envia início e fim em `/eventos`, com `simulado:false`, UUIDs próprios e o mesmo `irrigacaoId`. As mensagens ficam em uma fila em RAM com QoS 1 e deduplicação no backend. Não desligue a placa antes de confirmar o envio; queda de energia perde mensagens pendentes. Durante os três segundos de rega, as operações de rede aguardam para priorizar o controle local.
+7. Veja **Dispositivos → seu ESP32 → Eventos → Eventos**. Aparecem início, fim, duração e resultado. Em **Planta → Histórico**, filtre **Irrigação**. Também pode consultar `GET /api/v1/plantas/<plantaId>/irrigacoes`, com Bearer Token; cada par de eventos forma um registro.
+
+Os 3 segundos e 60 segundos são limites de ensaio, não parâmetros agronômicos. O perfil da planta não governa este pulso manual. O limite 450 foi informado para a montagem atual; ADC acima dele não comprova volume suficiente, e ausência de sensor não é diagnosticável com certeza pelo ADC. Um reservatório baixo bloqueia a partida; confirme leituras e abastecimento antes do teste. O broker público não autentica publicações: registros recebidos não comprovam a origem física e este modo não deve ser usado em produção.
