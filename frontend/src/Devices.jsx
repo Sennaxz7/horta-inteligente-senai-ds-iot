@@ -77,7 +77,7 @@ function Zones({ id }) {
         event.preventDefault(); const values = form(event);
         action.run(() => request(path + (zone ? '/' + zone.id : ''), { method: zone ? 'PATCH' : 'POST', body: { nome: values.nome.trim(), calibracao: null } }), 'Zona salva com o padrão do sensor de nível.');
       }}><label>Nome<input name="nome" defaultValue={zone?.nome || ''} maxLength={120} required /></label>
-        <p className="muted">O sensor de nível já vem configurado para o protótipo. A mediana das últimas cinco leituras indica reservatório baixo quando for menor ou igual a 3210. Você não precisa informar valores do sensor.</p>
+        <p className="muted">O limite atual do protótipo é 450 ADC. A mediana das últimas cinco leituras indica reservatório baixo quando for menor ou igual a esse valor. Confira esse limite com o sensor na montagem utilizada.</p>
         {zone?.calibracao && <p className="muted">Ao salvar, a zona usará o padrão do sensor de nível. Sincronize a zona novamente na aba Configuração.</p>}
         <p className="muted">Para vincular uma planta, use a aba Irrigação na página da planta.</p>
         <button className="button primary fit" disabled={action.busy}>Salvar zona</button></form>
@@ -130,6 +130,9 @@ function DeviceHistory({ id }) {
       {type === 'leituras' && Object.hasOwn(item.dados, 'nivelAguaBruto') && <small>Sensor de nível: {item.dados.nivelAguaBruto == null ? 'Sem leitura' : item.dados.nivelAguaBruto + ' ADC'}</small>}
       {type === 'leituras' && item.dados.umidadeSoloBruta != null && <small>Solo: {item.dados.umidadeSoloBruta} ADC · {label(item.dados.escalaUmidade)}</small>}
       {type === 'leituras' && item.dados.nivelAguaMediana != null && <small>Mediana: {item.dados.nivelAguaMediana} ADC · Amostras: {item.dados.amostrasNivelAgua}/5</small>}
+      {type === 'eventos' && item.dados.irrigacaoId && <small>Rega: {item.dados.irrigacaoId}{item.dados.simulado ? ' · Simulada' : ' · Física'}</small>}
+      {type === 'eventos' && item.dados.duracaoSegundos != null && <small>Duração: {item.dados.duracaoSegundos} s · {label(item.dados.resultado)}</small>}
+      {type === 'eventos' && item.dados.motivoFalha && <small>{item.dados.motivoFalha}</small>}
       <small>{date(item.medidoEm)}{item.dados.simulado ? ' · Simulado' : ''}</small></div></li>)}</ul> : <Empty title="Nenhum registro encontrado" />}<Pagination meta={meta} page={page} setPage={setPage} /></>}</Resource>
   </Panel>;
 }
