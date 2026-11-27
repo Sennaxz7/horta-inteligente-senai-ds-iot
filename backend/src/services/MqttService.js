@@ -1,9 +1,11 @@
 const mqtt = require("mqtt");
 const { randomUUID } = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
 const { Op } = require("sequelize");
 const schemas = require("../validators/mqttValidators");
 const AppError = require("../utils/AppError");
 const { pageOptions, paginated } = require("../utils/pagination");
+const { calcularNivelAgua, resumirNivelAgua, JANELA_NIVEL_AGUA } = require("../utils/reservatorio");
 
 class MqttService {
   constructor({ models, database, env, irrigacaoService, perfilIrrigacaoService, logger = console, connect = mqtt.connect }) {
@@ -103,14 +105,21 @@ class MqttService {
           if (!profile || profile.plantaId !== zone.plantaId) return false;
           if (profile.escalaUmidade) values.escalaUmidade = profile.escalaUmidade;
         }
-        values.nivelAguaPercentual = null;
-        values.nivelAguaValido = false;
-        if (zone.calibracao && data.distanciaAguaCm !== null) {
-          const { distanciaVazioCm: empty, distanciaCheioCm: full } = zone.calibracao;
-          if (data.distanciaAguaCm >= full && data.distanciaAguaCm <= empty) {
-            values.nivelAguaPercentual = Math.round((empty - data.distanciaAguaCm) / (empty - full) * 10000) / 100;
-            values.nivelAguaValido = true;
-          }
+        if (Object.hasOwn(data, "nivelAguaBruto")) {
+          // O bloqueio do dispositivo serializa mensagens concorrentes. Não mistura
+          // zonas nem inclui medições posteriores em mensagens que chegaram atrasadas.
+          const anteriores = await this.models.MensagemMqtt.findAll({
+            where: { dispositivoId: deviceId, zonaId: zone.id, tipo: "sensores",
+              medidoEm: { [Op.lte]: new Date(data.medidoEm) } },
+            attributes: ["dados"], limit: JANELA_NIVEL_AGUA - 1,
+            order: [["medidoEm", "DESC"], ["recebidoEm", "DESC"], ["id", "DESC"]], transaction,
+          });
+          Object.assign(values, resumirNivelAgua([
+            ...anteriores.reverse().map(item => item.dados.nivelAguaBruto), data.nivelAguaBruto,
+          ]));
+        } else {
+          values.nivelAguaPercentual = calcularNivelAgua(zone.calibracao, data);
+          values.nivelAguaValido = values.nivelAguaPercentual !== null;
         }
       }
       await this.models.MensagemMqtt.create({ dispositivoId: deviceId, mensagemId: data.mensagemId, zonaId: zone?.id || null, plantaId: zone?.plantaId || null, tipo: type, dados: values, medidoEm: data.medidoEm, recebidoEm: new Date() }, { transaction });
@@ -198,8 +207,7 @@ class MqttService {
     const config = await this.database.transaction(async transaction => {
       const device = await this.owned(id, usuarioId, transaction);
       const zone = await this.zone(id, zonaId, transaction);
-      if (input.calibracaoReservatorio?.distanciaVazioCm !== zone.calibracao?.distanciaVazioCm ||
-          input.calibracaoReservatorio?.distanciaCheioCm !== zone.calibracao?.distanciaCheioCm) {
+      if (!isDeepStrictEqual(input.calibracaoReservatorio ?? null, zone.calibracao ?? null)) {
         throw new AppError(409, "CALIBRATION_MISMATCH", "Use a calibração cadastrada na zona.");
       }
       if (input.modo === "SIMULACAO_IRRIGACAO" && !device.simulado) {
@@ -232,7 +240,6 @@ class MqttService {
 
   async irrigationSnapshot(zone, usuarioId, transaction) {
     const lock = transaction.LOCK.UPDATE;
-    if (!zone.calibracao) return { motivo: "SEM_CALIBRACAO_RESERVATORIO" };
     const plant = zone.plantaId && await this.models.Planta.findOne({
       where: { id: zone.plantaId, usuarioId, arquivadaEm: null }, transaction, lock,
     });

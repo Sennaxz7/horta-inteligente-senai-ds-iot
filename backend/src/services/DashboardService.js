@@ -20,6 +20,10 @@ const overview = `
       leitura.dados->'umidadeSoloPercentual' AS "umidadeSoloPercentual",
       leitura.dados->'escalaUmidade' AS "escalaUmidade",
       leitura.dados->'distanciaAguaCm' AS "distanciaAguaCm",
+      leitura.dados->'nivelAguaBruto' AS "nivelAguaBruto",
+      leitura.dados->'nivelAguaMediana' AS "nivelAguaMediana",
+      leitura.dados->'amostrasNivelAgua' AS "amostrasNivelAgua",
+      leitura.dados->'estadoReservatorio' AS "estadoReservatorio",
       leitura.dados->'nivelAguaPercentual' AS "nivelAguaPercentual",
       leitura.dados->'nivelAguaValido' AS "nivelAguaValido"
     FROM ativas AS planta

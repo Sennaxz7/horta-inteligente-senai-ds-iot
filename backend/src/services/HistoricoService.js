@@ -20,6 +20,10 @@ const timeline = `
         'simulado', dados->'simulado', 'umidadeSoloPercentual', dados->'umidadeSoloPercentual',
         'escalaUmidade', dados->'escalaUmidade',
         'distanciaAguaCm', dados->'distanciaAguaCm', 'nivelAguaPercentual', dados->'nivelAguaPercentual',
+        'nivelAguaBruto', dados->'nivelAguaBruto',
+        'nivelAguaMediana', dados->'nivelAguaMediana',
+        'amostrasNivelAgua', dados->'amostrasNivelAgua',
+        'estadoReservatorio', dados->'estadoReservatorio',
         'nivelAguaValido', dados->'nivelAguaValido')
     FROM mqtt_mensagens WHERE planta_id = $plantaId AND tipo = 'sensores'
     UNION ALL
