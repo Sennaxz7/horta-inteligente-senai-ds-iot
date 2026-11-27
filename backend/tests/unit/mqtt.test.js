@@ -14,6 +14,14 @@ test("configuração rejeita automação e calibração invertida", () => {
   expect(s.config.safeParse({ ...config, automacaoHabilitada: true }).success).toBe(false);
   expect(s.config.safeParse({ ...config, calibracaoReservatorio: { distanciaVazioCm: 5, distanciaCheioCm: 30 } }).success).toBe(false);
 });
+
+test("monitoramento fisico e opt-in de bancada e nao enfraquece o modo real", () => {
+  expect(testEnvironment().MQTT_HARDWARE_MONITORING).toBe(false);
+  expect(testEnvironment({ MQTT_HARDWARE_MONITORING: "true" }).MQTT_HARDWARE_MONITORING).toBe(true);
+  for (const overrides of [{ NODE_ENV: "production" }, { MQTT_TEST_MODE: "false" }]) {
+    expect(() => testEnvironment({ MQTT_HARDWARE_MONITORING: "true", ...overrides })).toThrow();
+  }
+});
 test("sensor de nível valida a leitura ADC e distingue zero de ausência de leitura", () => {
   const base = { versao: 1, mensagemId: randomUUID(), dispositivoId: randomUUID(), zonaId: randomUUID(),
     medidoEm: new Date().toISOString(), simulado: true, umidadeSoloPercentual: 24 };
@@ -25,6 +33,10 @@ test("sensor de nível valida a leitura ADC e distingue zero de ausência de lei
     expect(s.sensores.safeParse({ ...base, ...extra }).success).toBe(false);
   }
   expect(s.sensores.safeParse({ ...base, distanciaAguaCm: 15 }).success).toBe(true);
+  expect(s.sensores.safeParse({ ...base, nivelAguaBruto: 3500, umidadeSoloBruta: 2898 }).success).toBe(true);
+  for (const umidadeSoloBruta of [-1, 4096, 1.5, "2898"]) {
+    expect(s.sensores.safeParse({ ...base, nivelAguaBruto: 3500, umidadeSoloBruta }).success).toBe(false);
+  }
   const calibracaoReservatorio = { tipo: "NIVEL_ANALOGICO", leituraVazio: 0, leituraCheio: 3000 };
   const config = { intervaloLeituraSegundos: 5, automacaoHabilitada: false, calibracaoReservatorio };
   expect(s.config.safeParse(config).success).toBe(true);

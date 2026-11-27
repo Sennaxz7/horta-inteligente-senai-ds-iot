@@ -18,6 +18,7 @@ const overview = `
       leitura.dispositivo_id AS "dispositivoId", leitura.zona_id AS "zonaId",
       leitura.medido_em AS "medidoEm", leitura.dados->'simulado' AS simulado,
       leitura.dados->'umidadeSoloPercentual' AS "umidadeSoloPercentual",
+      leitura.dados->'umidadeSoloBruta' AS "umidadeSoloBruta",
       leitura.dados->'escalaUmidade' AS "escalaUmidade",
       leitura.dados->'distanciaAguaCm' AS "distanciaAguaCm",
       leitura.dados->'nivelAguaBruto' AS "nivelAguaBruto",

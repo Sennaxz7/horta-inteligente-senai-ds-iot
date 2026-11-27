@@ -19,6 +19,7 @@ const timeline = `
       jsonb_build_object('dispositivoId', dispositivo_id, 'zonaId', zona_id,
         'simulado', dados->'simulado', 'umidadeSoloPercentual', dados->'umidadeSoloPercentual',
         'escalaUmidade', dados->'escalaUmidade',
+        'umidadeSoloBruta', dados->'umidadeSoloBruta',
         'distanciaAguaCm', dados->'distanciaAguaCm', 'nivelAguaPercentual', dados->'nivelAguaPercentual',
         'nivelAguaBruto', dados->'nivelAguaBruto',
         'nivelAguaMediana', dados->'nivelAguaMediana',

@@ -5,6 +5,7 @@ const { once } = require("node:events");
 const net = require("node:net");
 const fs = require("node:fs");
 const mqtt = require("mqtt");
+const MqttService = require("../../src/services/MqttService");
 const { createDatabase } = require("../../src/config/database");
 const { initializeModels } = require("../../src/models");
 const { fixture, testEnvironment, validUser } = require("../helpers/fixture");
@@ -55,6 +56,43 @@ test("API exige autenticação e isola dispositivos entre usuários", async () =
   const history = await api("get", `/dispositivos/${device.id}/leituras`, 200);
   expect(history.body.meta.total >= 2).toBeTruthy();
   await api("post", `/dispositivos/${device.id}/zonas/${zone.id}/sincronizacao`, 422, { intervaloLeituraSegundos: 5, automacaoHabilitada: true, calibracaoReservatorio: zone.calibracao });
+});
+
+test("bancada recebe ESP32 fisico sem simular dados e bloqueia eventos de irrigacao real", async () => {
+  const physical = (await api("post", "/dispositivos", 201, { nome: "ESP32 fisico", simulado: false })).body.data;
+  const target = (await api("post", `/dispositivos/${physical.id}/zonas`, 201, { nome: "Sensor real" })).body.data;
+  const plant = (await api("post", "/plantas", 201, { nome: "Solo real", faseAtual: "VEGETATIVA" })).body.data.planta;
+  await api("put", `/plantas/${plant.id}/zona`, 200, { dispositivoId: physical.id, zonaId: target.id });
+  const monitoring = new MqttService({ models, database: db,
+    env: testEnvironment({ MQTT_PREFIX: prefix, MQTT_HARDWARE_MONITORING: "true" }) });
+  const data = { versao: 1, mensagemId: randomUUID(), dispositivoId: physical.id, zonaId: target.id,
+    medidoEm: new Date().toISOString(), simulado: false, umidadeSoloBruta: 2898,
+    umidadeSoloPercentual: 0, nivelAguaBruto: 3500 };
+  const topic = `${prefix}/${physical.id}/sensores`;
+  const payload = Buffer.from(JSON.stringify(data));
+  expect(await service.ingest(topic, payload)).toBe(false);
+  expect(await monitoring.ingest(topic, payload)).toBe(true);
+  expect(await monitoring.ingest(topic, payload)).toBe(false);
+  expect(await monitoring.ingest(topic, Buffer.from(JSON.stringify({ ...data, mensagemId: randomUUID(), simulado: true })))).toBe(false);
+  const history = (await api("get", `/plantas/${plant.id}/historico?tipo=LEITURA`, 200)).body.data;
+  expect(history[0].dados).toMatchObject({ simulado: false, umidadeSoloBruta: 2898,
+    umidadeSoloPercentual: 0, escalaUmidade: "RELATIVA_CALIBRADA", estadoReservatorio: "NORMAL" });
+  const dashboard = (await api("get", "/dashboard", 200)).body.data;
+  expect(dashboard.ultimasLeituras.find(item => item.plantaId === plant.id)).toMatchObject({
+    simulado: false, umidadeSoloBruta: 2898, escalaUmidade: "RELATIVA_CALIBRADA" });
+  for (const tipo of ["IRRIGACAO_INICIADA", "IRRIGACAO_FINALIZADA"]) {
+    const event = { versao: 1, mensagemId: randomUUID(), dispositivoId: physical.id, zonaId: target.id,
+      medidoEm: new Date().toISOString(), simulado: false, tipo, irrigacaoId: randomUUID() };
+    expect(await monitoring.ingest(`${prefix}/${physical.id}/eventos`, Buffer.from(JSON.stringify(event)))).toBe(false);
+  }
+  const config = await models.ConfiguracaoMqtt.create({ dispositivoId: physical.id, zonaId: target.id,
+    dados: { modo: "MONITORAMENTO" }, status: "ENVIADA" });
+  const ack = { versao: 1, mensagemId: randomUUID(), dispositivoId: physical.id, zonaId: target.id,
+    medidoEm: new Date().toISOString(), simulado: false, configuracaoId: config.id, aplicada: true };
+  expect(await monitoring.ingest(`${prefix}/${physical.id}/config/ack`, Buffer.from(JSON.stringify(ack)))).toBe(true);
+  expect((await config.reload()).status).toBe("CONFIRMADA");
+  await api("delete", `/dispositivos/${physical.id}`, 204);
+  await api("delete", `/plantas/${plant.id}`, 204);
 });
 test("sensor de nível usa mediana padrão sem calibração, isola zonas e expõe estado nos históricos", async () => {
   const targetDevice = (await api("post", "/dispositivos", 201, { nome: "Sensor de nível", simulado: true })).body.data;

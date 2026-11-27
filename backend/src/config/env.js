@@ -67,6 +67,7 @@ function readEnvironment(source = process.env) {
     UPLOAD_DIR: z.string().min(1).default("storage/uploads"),
     MQTT_ENABLED: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
     MQTT_TEST_MODE: z.enum(["true", "false"]).default("true").transform(v => v === "true"),
+    MQTT_HARDWARE_MONITORING: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
     MQTT_URL: z.string().url().refine(v => {
       const url = new URL(v);
       return ["mqtt:", "mqtts:"].includes(url.protocol) && !url.username && !url.password;
@@ -89,6 +90,9 @@ function readEnvironment(source = process.env) {
   });
 
   const parsed = schema.superRefine((env, ctx) => {
+    if (env.MQTT_HARDWARE_MONITORING && (!env.MQTT_TEST_MODE || env.NODE_ENV === "production")) {
+      ctx.addIssue({ code: "custom", path: ["MQTT_HARDWARE_MONITORING"], message: "Monitoramento de bancada exige modo de teste fora de produção." });
+    }
     if (env.MQTT_ENABLED && !env.MQTT_TEST_MODE && (!env.MQTT_URL.startsWith("mqtts://") || !env.MQTT_USERNAME || !env.MQTT_PASSWORD || new URL(env.MQTT_URL).hostname === "test.mosquitto.org")) {
       ctx.addIssue({ code: "custom", path: ["MQTT_URL"], message: "Modo real exige broker privado com TLS e credenciais." });
     }

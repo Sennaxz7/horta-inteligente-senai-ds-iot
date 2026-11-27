@@ -80,7 +80,11 @@ class MqttService {
     try { parsed = schema.safeParse(JSON.parse(payload.toString("utf8"))); } catch { return false; }
     if (!parsed.success || parsed.data.dispositivoId !== deviceId) return false;
     const data = parsed.data;
-    if (this.env.MQTT_TEST_MODE && !data.simulado) return false;
+    if (this.env.MQTT_TEST_MODE && !data.simulado) {
+      const monitoramento = ["sensores", "status", "config/ack"].includes(type) ||
+        (type === "eventos" && ["FALHA_SENSOR", "RESERVATORIO_BAIXO"].includes(data.tipo));
+      if (!this.env.MQTT_HARDWARE_MONITORING || !monitoramento) return false;
+    }
     return this.database.transaction(async transaction => {
       const device = await this.models.Dispositivo.findOne({ where: { id: deviceId, arquivadoEm: null }, transaction, lock: transaction.LOCK.UPDATE });
       if (!device || device.simulado !== data.simulado) return false;
@@ -96,6 +100,7 @@ class MqttService {
       if (type === "eventos" && !await this.irrigacaoService.record(data, zone, transaction)) return false;
       const values = { ...data };
       if (type === "sensores") {
+        if (!data.simulado && Object.hasOwn(data, "umidadeSoloBruta")) values.escalaUmidade = "RELATIVA_CALIBRADA";
         if (data.configuracaoId) {
           const readingConfig = await this.models.ConfiguracaoMqtt.findOne({
             where: { id: data.configuracaoId, dispositivoId: deviceId, zonaId: zone.id, status: "CONFIRMADA" },

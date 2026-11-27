@@ -88,6 +88,7 @@ module.exports = {
       ...base,
       zonaId: uuid,
       umidadeSoloPercentual: percent.nullable(),
+      umidadeSoloBruta: leituraAnalogica.nullable().optional(),
       nivelAguaBruto: leituraAnalogica.nullable().optional(),
       distanciaAguaCm: z.number().positive().max(10000).nullable().optional(),
       configuracaoId: uuid.optional(),
