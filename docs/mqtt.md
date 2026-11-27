@@ -187,7 +187,15 @@ Para renomear uma zona sem alterar o restante, envie `{"nome":"Vaso da varanda"}
 
 ## Broker privado e hardware
 
-O broker público permite que qualquer pessoa publique no tópico; UUID/prefixo não autenticam a origem. Use somente simulações nesse broker. O backend bloqueia modo real (`MQTT_TEST_MODE=false`) sem URL mqtts, usuário e senha, e recusa `test.mosquitto.org` nesse modo. TLS verifica certificados normalmente; não há opção para desativar a verificação.
+### Teste do ESP32 físico no broker público
+
+O programa de monitoramento está em [firmware/esp32_mqtt_monitoramento](../firmware/esp32_mqtt_monitoramento/README.md). Publica `simulado: false`, `umidadeSoloBruta`, `umidadeSoloPercentual` (índice relativo) e `nivelAguaBruto`, com QoS 1. O cadastro deve ser **Dispositivo físico**. O backend marca a escala do solo como `RELATIVA_CALIBRADA` quando recebe ADC bruto de um dispositivo físico. Essa escala não equivale às escalas dos perfis agronômicos.
+
+Para essa bancada, habilite `MQTT_ENABLED=true`, `MQTT_TEST_MODE=true` e `MQTT_HARDWARE_MONITORING=true`, mantendo a URL e o prefixo compartilhados pela placa e pelo backend. A opção de monitoramento é desabilitada por padrão e só funciona fora de produção. Ela aceita leituras, status, ACKs e alertas de sensores físicos; recusa eventos de irrigação física. As configurações continuam exigindo `automacaoHabilitada: false` e o programa não aciona relé ou bomba. O broker público não autentica a origem dos dados. Reinicie a API após alterar o `.env`.
+
+### Instalação com broker privado
+
+O broker público permite que qualquer pessoa publique no tópico; UUID/prefixo não autenticam a origem. A exceção de bancada acima permite monitoramento físico sem acionamento. O backend bloqueia modo real (`MQTT_TEST_MODE=false`) sem URL mqtts, usuário e senha, e recusa `test.mosquitto.org` nesse modo. TLS verifica certificados normalmente; não há opção para desativar a verificação.
 
 Modelos em `backend/mqtt/` mostram listener TLS e ACL. O administrador precisa fornecer certificados válidos, criar `passwords` com `mosquitto_passwd`, ajustar os caminhos e aplicar a ACL no broker. Use usuário `horta-backend` no backend e o UUID do dispositivo como username da placa; cada placa ganha senha exclusiva. A ACL permite que a placa publique apenas seus tópicos e leia apenas sua configuração. Configure `MQTT_PREFIX=horta` em ambos. Não versionar senhas/chaves. O backend não cria contas no broker automaticamente.
 
