@@ -28,6 +28,7 @@ constexpr float ENCERRAR_REGA_ADC = 2533.0f;
 constexpr float RESERVATORIO_BAIXO_ADC = 450.0f;
 constexpr gpio_num_t PINO_RELE = GPIO_NUM_26;
 constexpr uint32_t DURACAO_TESTE_MS = 3000;
+constexpr uint32_t DURACAO_BOTAO_MS = 1000;
 constexpr uint32_t INTERVALO_TESTES_MS = 60000;
 constexpr size_t CAPACIDADE_FILA = 16;
 
@@ -69,6 +70,8 @@ uint32_t ultimaLeitura = 0, tentativaWifi = 0, tentativaMqtt = 0, ultimoAvisoHor
 bool configurado = false, solicitaRega = false;
 bool regaAutomaticaHabilitada = true;
 bool regando = false, jaRegou = false;
+bool regaUsb = false;
+uint32_t duracaoPulsoMs = DURACAO_TESTE_MS;
 volatile bool tempoRegaEsgotado = false;
 esp_timer_handle_t timerRega = nullptr;
 uint32_t inicioRega = 0, fimUltimaRega = 0, ultimaProtecao = 0;
@@ -150,7 +153,7 @@ void publicarEventoRega(const char *tipo, bool falha = false, const char *motivo
   documento["irrigacaoId"] = irrigacaoAtual;
   if (!strcmp(tipo, "IRRIGACAO_FINALIZADA")) {
     // O corte do timer pode ocorrer antes do processamento deste registro.
-    documento["duracaoSegundos"] = min(millis() - inicioRega, DURACAO_TESTE_MS) / 1000.0f;
+    documento["duracaoSegundos"] = min(millis() - inicioRega, duracaoPulsoMs) / 1000.0f;
     documento["resultado"] = falha ? "FALHA" : "CONCLUIDA";
     if (falha && motivo) documento["motivoFalha"] = motivo;
   }
@@ -166,13 +169,22 @@ void finalizarRega(bool falha = false, const char *motivo = nullptr) {
   regando = false;
   fimUltimaRega = millis();
   publicarEventoRega("IRRIGACAO_FINALIZADA", falha, motivo);
+  if (regaUsb) {
+    if (falha) Serial.printf("HORTA_REGA FALHA %s\n", motivo ? motivo : "Pulso interrompido.");
+    else Serial.println("HORTA_REGA CONCLUIDA");
+    regaUsb = false;
+  }
   Serial.println(falha ? "Bomba desligada por bloqueio; fim na fila." : "Bomba desligada; fim da rega na fila.");
 }
 
-void iniciarRega(bool automatica) {
-  if (regando) return;
+void iniciarRega(bool automatica, bool porUsb) {
+  if (regando) {
+    if (porUsb) Serial.println("HORTA_REGA BLOQUEADA Já existe uma rega em andamento.");
+    return;
+  }
   if (jaRegou && millis() - fimUltimaRega < INTERVALO_TESTES_MS) {
     if (!automatica) Serial.println("Aguarde 60 segundos entre pulsos de rega.");
+    if (porUsb) Serial.println("HORTA_REGA BLOQUEADA Aguarde o intervalo mínimo entre regas.");
     return;
   }
   if (!timerRega || !horaPronta() || !mqtt.connected() ||
@@ -181,6 +193,7 @@ void iniciarRega(bool automatica) {
       nivel.mediana() <= RESERVATORIO_BAIXO_ADC ||
       analogRead(PINO_NIVEL) <= RESERVATORIO_BAIXO_ADC) {
     Serial.println("Rega bloqueada: confira agua (>450 ADC), 5 amostras recentes, rede, NTP e fila.");
+    if (porUsb) Serial.println("HORTA_REGA BLOQUEADA Confira o reservatório, as leituras recentes e a conexão MQTT.");
     return;
   }
   JsonDocument identidade;
@@ -188,17 +201,21 @@ void iniciarRega(bool automatica) {
   irrigacaoAtual = identidade["mensagemId"].as<String>();
   inicioRega = millis();
   tempoRegaEsgotado = false;
+  duracaoPulsoMs = porUsb ? DURACAO_BOTAO_MS : DURACAO_TESTE_MS;
   // Arma o corte antes de energizar a bomba; falha do timer impede a partida.
-  if (esp_timer_start_once(timerRega, DURACAO_TESTE_MS * 1000ULL) != ESP_OK) {
+  if (esp_timer_start_once(timerRega, duracaoPulsoMs * 1000ULL) != ESP_OK) {
     Serial.println("Rega bloqueada: falha ao armar timer.");
+    if (porUsb) Serial.println("HORTA_REGA BLOQUEADA Falha ao armar o temporizador.");
     return;
   }
   regando = true;
+  regaUsb = porUsb;
   jaRegou = true;
   gpio_set_level(PINO_RELE, 0);
   publicarEventoRega("IRRIGACAO_INICIADA");
-  Serial.println(automatica ? "Rega automatica iniciada por ate 3 segundos."
-    : "Rega manual iniciada por ate 3 segundos.");
+  Serial.printf("Rega %s iniciada por ate %lu ms.\n", automatica ? "automatica" : "manual",
+    static_cast<unsigned long>(duracaoPulsoMs));
+  if (porUsb) Serial.println("HORTA_REGA INICIADA");
 }
 
 void controlarRega() {
@@ -221,7 +238,11 @@ void controlarRega() {
       regaAutomaticaHabilitada = true;
       Serial.println("Rega automatica habilitada. Aguardando a proxima leitura.");
     } else if (comando == 'r' || comando == 'R') {
-      iniciarRega(false);
+      iniciarRega(false, false);
+    } else if (comando == '?') {
+      Serial.printf("HORTA_USB %s %s\n", DISPOSITIVO_ID, ZONA_ID);
+    } else if (comando == 'w') {
+      iniciarRega(false, true);
     }
   }
 }
@@ -449,7 +470,7 @@ void loop() {
     ultimaLeitura = agora;
     lerSensores();
     if (regaAutomaticaHabilitada && solicitaRega) {
-      iniciarRega(true);
+      iniciarRega(true, false);
       if (regando) return;
     }
   }
