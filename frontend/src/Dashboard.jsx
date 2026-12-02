@@ -27,7 +27,7 @@ export default function Dashboard() {
       <div className="dashboard-grid">
         <Panel title="Últimas leituras" icon={Gauge} action={<Link className="text-link" to="/plantas">Ver plantas <ArrowRight size={15} /></Link>}>
           {data.ultimasLeituras.length ? <div className="table-wrap"><table><thead><tr><th>Planta</th><th>Umidade</th><th>Reservatório</th><th>Medição</th></tr></thead><tbody>
-            {data.ultimasLeituras.map(row => <tr key={row.id}><td><Link to={'/plantas/' + row.plantaId}>{row.plantaNome}</Link>{row.simulado && <small>Simulado</small>}</td><td>{percent(row.umidadeSoloPercentual)}{row.umidadeSoloBruta != null && <small>{row.umidadeSoloBruta} ADC</small>}{row.escalaUmidade && <small>{label(row.escalaUmidade)}</small>}</td><td>{row.estadoReservatorio ? <Badge value={row.estadoReservatorio} /> : reservoir(row)}</td><td>{date(row.medidoEm)}</td></tr>)}
+            {data.ultimasLeituras.map(row => <tr key={row.id}><td><Link to={'/plantas/' + row.plantaId}>{row.plantaNome}</Link>{row.simulado && <small>Simulado</small>}</td><td>{row.umidadeSoloPercentual == null ? 'Sem percentual' : percent(row.umidadeSoloPercentual)}{row.escalaUmidade && <small>{label(row.escalaUmidade)}</small>}</td><td>{row.estadoReservatorio ? <Badge value={row.estadoReservatorio} /> : reservoir(row)}</td><td>{date(row.medidoEm)}</td></tr>)}
           </tbody></table></div> : <Empty title="Nenhuma leitura recebida" icon={Gauge}>Vincule uma planta a uma zona para acompanhar as medições.</Empty>}
         </Panel>
         <Panel title="Plantas por fase" icon={Sprout}>

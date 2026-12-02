@@ -126,9 +126,9 @@ function DeviceHistory({ id }) {
   const [page, setPage] = useState(1);
   const resource = useResource(query('/dispositivos/' + id + '/' + type, { pagina: page }), page === 1 ? 5000 : 0);
   return <Panel title="Histórico do dispositivo" icon={History} action={<select aria-label="Tipo de histórico" value={type} onChange={event => { setPage(1); setType(event.target.value); }}><option value="eventos">Eventos</option><option value="leituras">Leituras</option><option value="status">Status</option></select>}>
-    <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records">{data.map(item => <li key={item.id}><div><strong>{type === 'leituras' ? 'Solo: ' + percent(item.dados.umidadeSoloPercentual) + ' · ' + reservoir(item.dados) : label(item.dados.tipo || item.dados.estado)}</strong>
+    <Resource resource={resource}>{({ data, meta }) => <>{data.length ? <ul className="records">{data.map(item => <li key={item.id}><div><strong>{type === 'leituras' ? 'Solo: ' + (item.dados.umidadeSoloPercentual == null ? 'sem percentual' : percent(item.dados.umidadeSoloPercentual)) + ' · ' + reservoir(item.dados) : label(item.dados.tipo || item.dados.estado)}</strong>
       {type === 'leituras' && Object.hasOwn(item.dados, 'nivelAguaBruto') && <small>Sensor de nível: {item.dados.nivelAguaBruto == null ? 'Sem leitura' : item.dados.nivelAguaBruto + ' ADC'}</small>}
-      {type === 'leituras' && item.dados.umidadeSoloBruta != null && <small>Solo: {item.dados.umidadeSoloBruta} ADC · {label(item.dados.escalaUmidade)}</small>}
+      {type === 'leituras' && item.dados.escalaUmidade && <small>{label(item.dados.escalaUmidade)}</small>}
       {type === 'leituras' && item.dados.nivelAguaMediana != null && <small>Mediana: {item.dados.nivelAguaMediana} ADC · Amostras: {item.dados.amostrasNivelAgua}/5</small>}
       {type === 'eventos' && item.dados.irrigacaoId && <small>Rega: {item.dados.irrigacaoId}{item.dados.simulado ? ' · Simulada' : ' · Física'}</small>}
       {type === 'eventos' && item.dados.duracaoSegundos != null && <small>Duração: {item.dados.duracaoSegundos} s · {label(item.dados.resultado)}</small>}
