@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Archive, ArrowRight, Camera, Droplet, History, Leaf, Plus, Search, Sprout } from 'lucide-react';
 import { query } from './api';
-import { regarPorUsb } from './regaUsb';
 import { useResource, useSession } from './session';
 import { Alert, Back, Badge, date, day, Empty, Feedback, form, Header, label, Loading, number, Pagination, Panel, percent, PhaseSelect, PlantMark, reservoir, Resource, useAction } from './ui';
 
@@ -203,8 +202,6 @@ function PlantIrrigation({ plant }) {
   const profileAction = useAction(binding.refresh);
   const zoneAction = useAction(zones.refresh);
   const rega = useAction();
-  const zonaVinculada = zones.data?.data.find(zona => zona.plantaId === plant.id);
-  const dispositivoFisico = devices.data?.data.some(item => item.id === device && !item.simulado);
   return <div className="detail-grid">
     <Panel title="Perfil de irrigação" icon={Droplet}>
       <div className="panel-form form-stack">
@@ -237,10 +234,9 @@ function PlantIrrigation({ plant }) {
           if (window.confirm('Desvincular a zona desta planta?')) zoneAction.run(() => request(path + '/zona', { method: 'DELETE' }), 'Planta sem zona vinculada.');
         }}>Desvincular zona atual</button>
         {!plant.arquivadaEm && <>
-          <button type="button" className="button primary fit" disabled={!zonaVinculada || !dispositivoFisico || rega.busy || zoneAction.busy} onClick={() =>
-            rega.run(() => regarPorUsb(device, zonaVinculada.id), 'ESP32 confirmou o fim do pulso. Confira o histórico da planta.')
+          <button type="button" className="button primary fit" disabled={rega.busy || zoneAction.busy} onClick={() =>
+            rega.run(() => request(path + '/regar', { method: 'POST' }), 'Rega concluída. Confira o histórico da planta.')
           }>{rega.busy ? 'Aguardando ESP32…' : 'Regar agora'}</button>
-          <small>Selecione o dispositivo físico vinculado e conecte o ESP32 por USB.</small>
           <Feedback action={rega} />
         </>}
         <Feedback action={zoneAction} /><Link className="text-link" to={device ? '/dispositivos/' + device + '?aba=configuracao' : '/dispositivos'}>Ver dispositivos e sincronização <ArrowRight size={15} /></Link>

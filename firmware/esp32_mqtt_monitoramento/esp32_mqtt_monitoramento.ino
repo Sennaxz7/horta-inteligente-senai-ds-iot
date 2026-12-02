@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <Preferences.h>
 #include <MQTT.h>
 #include <ArduinoJson.h>
 #include <esp_random.h>
@@ -60,9 +62,18 @@ struct Publicacao { String sufixo; String payload; };
 Publicacao fila[CAPACIDADE_FILA];
 size_t quantidadeFila = 0;
 JanelaLeituras solo, nivel;
-WiFiClient transporte;
+WiFiClient transportePublico;
+WiFiClientSecure transportePrivado;
+#ifdef HORTA_MQTT_PRIVADO
+Client &transporte = transportePrivado;
+#else
+Client &transporte = transportePublico;
+#endif
+Preferences memoriaRega;
+bool memoriaRegaPronta = false;
 MQTTClient mqtt(2048);
 String topicoBase, topicoStatus, topicoConfig;
+String topicoRega, pedidoPendente;
 String configPendente, ultimaConfigId, ultimaConfigPayload, payloadWill;
 char clienteId[48];
 uint32_t intervaloMs = 5000;
@@ -70,7 +81,6 @@ uint32_t ultimaLeitura = 0, tentativaWifi = 0, tentativaMqtt = 0, ultimoAvisoHor
 bool configurado = false, solicitaRega = false;
 bool regaAutomaticaHabilitada = true;
 bool regando = false, jaRegou = false;
-bool regaUsb = false;
 uint32_t duracaoPulsoMs = DURACAO_TESTE_MS;
 volatile bool tempoRegaEsgotado = false;
 esp_timer_handle_t timerRega = nullptr;
@@ -145,6 +155,17 @@ void enfileirar(const char *sufixo, const String &payload) {
   fila[quantidadeFila++] = Publicacao{String(sufixo), payload};
 }
 
+void rejeitarPedido(const char *id, const char *motivo) {
+  if (!id) return;
+  JsonDocument resposta;
+  resposta["id"] = id;
+  resposta["zonaId"] = ZONA_ID;
+  resposta["motivo"] = motivo;
+  String texto;
+  serializeJson(resposta, texto);
+  enfileirar("rega/bloqueada", texto);
+}
+
 void publicarEventoRega(const char *tipo, bool falha = false, const char *motivo = nullptr) {
   JsonDocument documento;
   envelope(documento);
@@ -169,22 +190,17 @@ void finalizarRega(bool falha = false, const char *motivo = nullptr) {
   regando = false;
   fimUltimaRega = millis();
   publicarEventoRega("IRRIGACAO_FINALIZADA", falha, motivo);
-  if (regaUsb) {
-    if (falha) Serial.printf("HORTA_REGA FALHA %s\n", motivo ? motivo : "Pulso interrompido.");
-    else Serial.println("HORTA_REGA CONCLUIDA");
-    regaUsb = false;
-  }
   Serial.println(falha ? "Bomba desligada por bloqueio; fim na fila." : "Bomba desligada; fim da rega na fila.");
 }
 
-void iniciarRega(bool automatica, bool porUsb) {
+void iniciarRega(bool automatica, const char *pedidoId) {
   if (regando) {
-    if (porUsb) Serial.println("HORTA_REGA BLOQUEADA Já existe uma rega em andamento.");
+    rejeitarPedido(pedidoId, "Já existe uma rega em andamento.");
     return;
   }
   if (jaRegou && millis() - fimUltimaRega < INTERVALO_TESTES_MS) {
     if (!automatica) Serial.println("Aguarde 60 segundos entre pulsos de rega.");
-    if (porUsb) Serial.println("HORTA_REGA BLOQUEADA Aguarde o intervalo mínimo entre regas.");
+    rejeitarPedido(pedidoId, "Aguarde o intervalo mínimo entre regas.");
     return;
   }
   if (!timerRega || !horaPronta() || !mqtt.connected() ||
@@ -193,29 +209,27 @@ void iniciarRega(bool automatica, bool porUsb) {
       nivel.mediana() <= RESERVATORIO_BAIXO_ADC ||
       analogRead(PINO_NIVEL) <= RESERVATORIO_BAIXO_ADC) {
     Serial.println("Rega bloqueada: confira agua (>450 ADC), 5 amostras recentes, rede, NTP e fila.");
-    if (porUsb) Serial.println("HORTA_REGA BLOQUEADA Confira o reservatório, as leituras recentes e a conexão MQTT.");
+    rejeitarPedido(pedidoId, "Confira o reservatório, as leituras recentes e a conexão MQTT.");
     return;
   }
   JsonDocument identidade;
   envelope(identidade);
-  irrigacaoAtual = identidade["mensagemId"].as<String>();
+  irrigacaoAtual = pedidoId ? String(pedidoId) : identidade["mensagemId"].as<String>();
   inicioRega = millis();
   tempoRegaEsgotado = false;
-  duracaoPulsoMs = porUsb ? DURACAO_BOTAO_MS : DURACAO_TESTE_MS;
+  duracaoPulsoMs = pedidoId ? DURACAO_BOTAO_MS : DURACAO_TESTE_MS;
   // Arma o corte antes de energizar a bomba; falha do timer impede a partida.
   if (esp_timer_start_once(timerRega, duracaoPulsoMs * 1000ULL) != ESP_OK) {
     Serial.println("Rega bloqueada: falha ao armar timer.");
-    if (porUsb) Serial.println("HORTA_REGA BLOQUEADA Falha ao armar o temporizador.");
+    rejeitarPedido(pedidoId, "Falha ao armar o temporizador.");
     return;
   }
   regando = true;
-  regaUsb = porUsb;
   jaRegou = true;
   gpio_set_level(PINO_RELE, 0);
   publicarEventoRega("IRRIGACAO_INICIADA");
   Serial.printf("Rega %s iniciada por ate %lu ms.\n", automatica ? "automatica" : "manual",
     static_cast<unsigned long>(duracaoPulsoMs));
-  if (porUsb) Serial.println("HORTA_REGA INICIADA");
 }
 
 void controlarRega() {
@@ -238,11 +252,7 @@ void controlarRega() {
       regaAutomaticaHabilitada = true;
       Serial.println("Rega automatica habilitada. Aguardando a proxima leitura.");
     } else if (comando == 'r' || comando == 'R') {
-      iniciarRega(false, false);
-    } else if (comando == '?') {
-      Serial.printf("HORTA_USB %s %s\n", DISPOSITIVO_ID, ZONA_ID);
-    } else if (comando == 'w') {
-      iniciarRega(false, true);
+      iniciarRega(false, nullptr);
     }
   }
 }
@@ -267,6 +277,12 @@ void enviarUmaPendente() {
 }
 
 void receberMensagem(String &topico, String &payload) {
+#ifdef HORTA_MQTT_PRIVADO
+  if (topico == topicoRega) {
+    if (payload.length() <= 256 && pedidoPendente.isEmpty()) pedidoPendente = payload;
+    return;
+  }
+#endif
   // Nao publicar dentro do callback: a biblioteca pode chama-lo aguardando PUBACK.
   if (topico != topicoConfig) return;
   if (payload.length() > 1800 || configPendente.length()) {
@@ -274,6 +290,34 @@ void receberMensagem(String &topico, String &payload) {
     return;
   }
   configPendente = payload;
+}
+
+void aplicarPedidoRega() {
+  if (pedidoPendente.isEmpty()) return;
+  JsonDocument pedido;
+  const auto erro = deserializeJson(pedido, pedidoPendente);
+  pedidoPendente = "";
+  if (erro || !pedido.is<JsonObject>()) return;
+  const char *id = pedido["id"] | "";
+  if (!uuidValido(id) || strcmp(pedido["zonaId"] | "", ZONA_ID) ||
+      !pedido["expiraEm"].is<uint32_t>() || !horaPronta()) return;
+  const uint32_t expiracao = pedido["expiraEm"].as<uint32_t>();
+  const auto agora = time(nullptr);
+  if (expiracao <= agora || expiracao > agora + 10) {
+    rejeitarPedido(id, "Pedido de rega expirado.");
+    return;
+  }
+  // Grava antes de acionar, para ignorar reentregas QoS 1 inclusive após reset.
+  if (!memoriaRegaPronta) {
+    rejeitarPedido(id, "Memória de proteção indisponível.");
+    return;
+  }
+  if (expiracao <= memoriaRega.getUInt("expira", 0)) return;
+  if (memoriaRega.putUInt("expira", expiracao) != sizeof(uint32_t)) {
+    rejeitarPedido(id, "Falha ao registrar o pedido de rega.");
+    return;
+  }
+  iniciarRega(false, id);
 }
 
 bool camposConfigValidos(JsonDocument &documento) {
@@ -392,11 +436,19 @@ void manterConexoes() {
   tentativaMqtt = agora;
   payloadWill = criarStatus("OFFLINE");
   mqtt.setWill(topicoStatus.c_str(), payloadWill.c_str(), true, 1);
+#ifdef HORTA_MQTT_PRIVADO
+  if (!mqtt.connect(clienteId, MQTT_USUARIO, MQTT_SENHA)) {
+#else
   if (!mqtt.connect(clienteId)) {
+#endif
     Serial.printf("Falha MQTT: erro %d, retorno %d.\n", mqtt.lastError(), mqtt.returnCode());
     return;
   }
-  if (!mqtt.subscribe(topicoConfig, 1) || !mqtt.publish(topicoStatus, criarStatus("ONLINE"), true, 1)) {
+  bool assinou = mqtt.subscribe(topicoConfig, 1);
+#ifdef HORTA_MQTT_PRIVADO
+  assinou = assinou && mqtt.subscribe(topicoRega, 1);
+#endif
+  if (!assinou || !mqtt.publish(topicoStatus, criarStatus("ONLINE"), true, 1)) {
     transporte.stop();
     Serial.println("Assinatura ou publicacao ONLINE falhou. Nova tentativa em 5 s.");
     return;
@@ -430,6 +482,11 @@ void setup() {
     MQTT_PREFIXO[strlen(MQTT_PREFIXO) - 1] != '/' &&
     SOLO_SECO_ADC >= 0 && SOLO_SECO_ADC <= 4095 && SOLO_MOLHADO_ADC >= 0 &&
     SOLO_MOLHADO_ADC <= 4095 && SOLO_SECO_ADC != SOLO_MOLHADO_ADC;
+#ifdef HORTA_MQTT_PRIVADO
+  configurado = configurado && strlen(MQTT_USUARIO) && strlen(MQTT_SENHA) && strlen(MQTT_CA_PEM) &&
+    strcasecmp(MQTT_HOST, "broker.hivemq.com") && strcasecmp(MQTT_HOST, "broker.mqtt.cool") &&
+    strcasecmp(MQTT_HOST, "test.mosquitto.org");
+#endif
   if (!configurado) {
     Serial.println("Preencha config.local.h com Wi-Fi, UUID do dispositivo FISICO e UUID da zona.");
     return;
@@ -443,7 +500,14 @@ void setup() {
   topicoStatus = topicoBase + "/status";
   topicoConfig = topicoBase + "/config";
   snprintf(clienteId, sizeof(clienteId), "horta-monitor-%llx", (unsigned long long)ESP.getEfuseMac());
-  transporte.setConnectionTimeout(3000);
+  topicoRega = topicoBase + "/rega/comando";
+#ifdef HORTA_MQTT_PRIVADO
+  transportePrivado.setCACert(MQTT_CA_PEM);
+  transportePrivado.setHandshakeTimeout(5);
+  memoriaRegaPronta = memoriaRega.begin("horta-rega", false);
+#else
+  transportePublico.setConnectionTimeout(3000);
+#endif
   mqtt.begin(MQTT_HOST, MQTT_PORTA, transporte);
   mqtt.setOptions(30, true, 1500);
   mqtt.onMessage(receberMensagem);
@@ -465,12 +529,13 @@ void loop() {
   manterConexoes();
   if (mqtt.connected()) mqtt.loop();
   aplicarConfiguracaoPendente();
+  aplicarPedidoRega();
   const uint32_t agora = millis();
   if (agora - ultimaLeitura >= intervaloMs) {
     ultimaLeitura = agora;
     lerSensores();
     if (regaAutomaticaHabilitada && solicitaRega) {
-      iniciarRega(true, false);
+      iniciarRega(true, nullptr);
       if (regando) return;
     }
   }

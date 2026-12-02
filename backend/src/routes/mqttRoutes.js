@@ -144,6 +144,9 @@ module.exports = ({ env, authService, services }) => {
           ),
         }),
   );
+  router.post("/plantas/:id/regar", params, async (req, res) => {
+    res.json({ data: await service.regar(req.validatedParams.id, req.usuario.id) });
+  });
   router.put("/plantas/:id/zona", params, validate(s.vinculoZona), async (req, res) => {
     const zone = await service.bindPlantZone(
       req.validatedParams.id, req.usuario.id, req.validatedBody,

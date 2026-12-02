@@ -13,6 +13,49 @@ class MqttService {
     this.irrigacaoService = irrigacaoService || new (require("./IrrigacaoService"))({ models });
     this.connected = false;
     this.pending = new Set();
+    this.regasPendentes = new Map();
+  }
+
+  get regaRemotaDisponivel() {
+    if (!this.env.MQTT_ENABLED || this.env.MQTT_TEST_MODE ||
+        !this.env.MQTT_USERNAME || !this.env.MQTT_PASSWORD) return false;
+    const url = new URL(this.env.MQTT_URL);
+    return url.protocol === "mqtts:" &&
+      !["broker.hivemq.com", "broker.mqtt.cool", "test.mosquitto.org"].includes(url.hostname.toLowerCase().replace(/\.$/, ""));
+  }
+
+  async regar(plantaId, usuarioId) {
+    if (!this.regaRemotaDisponivel || !this.connected || !this.client?.connected) {
+      throw new AppError(503, "REMOTE_WATERING_UNAVAILABLE", "Conecte o backend a um broker MQTT privado com TLS e credenciais.");
+    }
+    const plant = await this.models.Planta.findOne({ where: { id: plantaId, usuarioId, arquivadaEm: null } });
+    if (!plant) throw new AppError(404, "PLANT_NOT_FOUND", "Planta não encontrada.");
+    const zone = await this.models.ZonaIrrigacao.findOne({ where: { plantaId } });
+    if (!zone) throw new AppError(409, "ZONE_REQUIRED", "Vincule uma zona física à planta.");
+    const device = await this.owned(zone.dispositivoId, usuarioId);
+    if (device.simulado) throw new AppError(409, "PHYSICAL_DEVICE_REQUIRED", "Selecione um dispositivo físico.");
+    if (this.regasPendentes.has(device.id)) throw new AppError(409, "WATERING_PENDING", "Já existe um pedido de rega em andamento.");
+
+    const id = randomUUID();
+    const command = { id, zonaId: zone.id, expiraEm: Math.floor(Date.now() / 1000) + 8 };
+    return new Promise((resolve, reject) => {
+      const finish = (error, result) => {
+        clearTimeout(timer);
+        this.regasPendentes.delete(device.id);
+        if (error) reject(error); else resolve(result);
+      };
+      const unknown = () => new AppError(504, "WATERING_UNCONFIRMED", "Sem confirmação do ESP32. Confira o histórico antes de tentar novamente.");
+      const timer = setTimeout(() => finish(unknown()), 15000);
+      this.regasPendentes.set(device.id, { id, zonaId: zone.id, finish });
+      try {
+        this.client.publish(`${this.env.MQTT_PREFIX}/${device.id}/rega/comando`, JSON.stringify(command),
+          { qos: 1, retain: false }, error => {
+            if (error && this.regasPendentes.get(device.id)?.id === id) finish(unknown());
+          });
+      } catch {
+        finish(unknown());
+      }
+    });
   }
 
   start() {
@@ -25,6 +68,7 @@ class MqttService {
     });
     this.client.on("connect", () => {
       const topics = ["sensores", "status", "eventos", "config/ack"].map(s => `${this.env.MQTT_PREFIX}/+/${s}`);
+      if (this.regaRemotaDisponivel) topics.push(`${this.env.MQTT_PREFIX}/+/rega/bloqueada`);
       this.client.subscribe(topics, { qos: 1 }, (error, grants) => {
         this.connected = !error && grants?.length === topics.length && grants.every(g => g.qos < 128);
         this.logger.info(this.connected ? "MQTT: assinaturas ativas." : "MQTT: assinatura recusada.");
@@ -74,6 +118,16 @@ class MqttService {
     if (!topic.startsWith(prefix) || payload.length > 16384) return false;
     const [deviceId, ...parts] = topic.slice(prefix.length).split("/");
     const type = parts.join("/");
+    if (type === "rega/bloqueada") {
+      const pending = this.regasPendentes.get(deviceId);
+      if (!pending || packet.retain || !this.regaRemotaDisponivel) return false;
+      let data;
+      try { data = JSON.parse(payload.toString("utf8")); } catch { return false; }
+      if (data?.id !== pending.id || data.zonaId !== pending.zonaId ||
+          typeof data.motivo !== "string" || !data.motivo || data.motivo.length > 200) return false;
+      pending.finish(new AppError(409, "WATERING_BLOCKED", data.motivo));
+      return true;
+    }
     const schema = { sensores: schemas.sensores, status: schemas.status, eventos: schemas.eventos, "config/ack": schemas.ack }[type];
     if (!schema || (packet.retain && type !== "status")) return false;
     let parsed;
@@ -87,7 +141,7 @@ class MqttService {
         ["IRRIGACAO_INICIADA", "IRRIGACAO_FINALIZADA"].includes(data.tipo) && data.irrigacaoId && !data.configuracaoId;
       if (!this.env.MQTT_HARDWARE_MONITORING || (!monitoramento && !regaBancada)) return false;
     }
-    return this.database.transaction(async transaction => {
+    const saved = await this.database.transaction(async transaction => {
       const device = await this.models.Dispositivo.findOne({ where: { id: deviceId, arquivadoEm: null }, transaction, lock: transaction.LOCK.UPDATE });
       if (!device || device.simulado !== data.simulado) return false;
       const existing = await this.models.MensagemMqtt.findOne({ where: { dispositivoId: deviceId, mensagemId: data.mensagemId }, transaction });
@@ -137,6 +191,14 @@ class MqttService {
       if (config && config.status !== "CONFIRMADA") await config.update({ status: data.aplicada ? "CONFIRMADA" : "ERRO", confirmadaEm: data.aplicada ? new Date() : null }, { transaction });
       return true;
     });
+    const pending = this.regasPendentes.get(deviceId);
+    if (saved && pending && !data.simulado && type === "eventos" &&
+        data.tipo === "IRRIGACAO_FINALIZADA" && pending.id === data.irrigacaoId && pending.zonaId === data.zonaId) {
+      pending.finish(data.resultado === "FALHA"
+        ? new AppError(409, "WATERING_INTERRUPTED", data.motivoFalha || "O ESP32 interrompeu a rega.")
+        : null, { irrigacaoId: data.irrigacaoId, duracaoSegundos: data.duracaoSegundos });
+    }
+    return saved;
   }
 
   async listDevices(usuarioId, query) {

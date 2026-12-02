@@ -1,5 +1,30 @@
 # ESP32 físico com MQTT — monitoramento e rega de bancada
 
+## Botão Regar agora por Wi-Fi
+
+Na aba **Irrigação** da planta, **Regar agora** solicita um pulso na zona física vinculada. A API só confirma a rega depois de gravar o evento final do ESP32. Se o pedido ficar sem confirmação, consulte o histórico antes de tentar novamente.
+
+Use um broker privado com TLS. Crie credenciais distintas para API e ESP32. Nas permissões por tópico, permita que apenas a API publique em `<prefixo>/<dispositivoId>/rega/comando` e que apenas o ESP32 daquele dispositivo publique seus eventos e respostas. Mantenha as permissões de sensores, status e sincronização já usadas pelo projeto.
+
+No `backend/.env`, configure `MQTT_ENABLED=true`, `MQTT_TEST_MODE=false`, `MQTT_HARDWARE_MONITORING=false`, `MQTT_HARDWARE_IRRIGATION=false`, `MQTT_URL=mqtts://<host-privado>:8883`, `MQTT_USERNAME` e `MQTT_PASSWORD`. Preserve o prefixo e reinicie a API.
+
+No `config.local.h` da placa, aponte `MQTT_HOST` para o mesmo host e use `MQTT_PORTA = 8883` (ou a porta TLS indicada pelo provedor). Acrescente:
+
+```cpp
+#define HORTA_MQTT_PRIVADO
+constexpr char MQTT_USUARIO[] = "usuario-exclusivo-do-esp32";
+constexpr char MQTT_SENHA[] = "senha-do-esp32";
+constexpr char MQTT_CA_PEM[] = R"PEM(
+-----BEGIN CERTIFICATE-----
+COLE O CERTIFICADO DA CA DO BROKER
+-----END CERTIFICATE-----
+)PEM";
+```
+
+Antes de gravar, substitua o bloco pelo certificado PEM da autoridade certificadora indicado pelo provedor. O ESP32 valida o certificado e precisa sincronizar a hora. Os modos de bancada abaixo continuam disponíveis para testes locais.
+
+O botão usa `DURACAO_BOTAO_MS` no sketch, em milissegundos (atualmente 1000). O intervalo `INTERVALO_TESTES_MS` e o nível mínimo do reservatório valem tanto para o botão quanto para a rega automática. Após ajustar, regrave o ESP32. Para uso cotidiano, o botão depende do Wi-Fi e do backend.
+
 O ESP32 publica leituras reais (`simulado: false`) e recebe configurações de monitoramento do backend. O GPIO26 inicia em HIGH, com o relé desligado. A rega automática é decidida localmente com a mediana do sensor de solo. Cada pulso dura até 3 segundos, com intervalo mínimo de 60 segundos após o término. O comando `p` interrompe o pulso e pausa a rega automática até receber `a` ou reiniciar. O comando `r` solicita um pulso manual.
 
 A inicialização do relé usa `gpio_set_level(GPIO_NUM_26, 1)` antes de habilitar sua saída com `gpio_set_direction`, como no programa `teste_rele`. No Arduino-ESP32 3.3.12, `digitalWrite` antes de configurar o pino é ignorado e não prepara o estado desligado. O corte por tempo e os comandos locais usam o mesmo driver GPIO. Para manter IN1 alto também durante boot/reset, use um resistor de **10 kΩ entre IN1 e 3V3**, com a alimentação lógica do módulo em 3,3 V e o jumper VCC–JD-VCC retirado.
