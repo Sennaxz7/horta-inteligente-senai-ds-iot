@@ -201,7 +201,6 @@ function PlantIrrigation({ plant }) {
   const zones = useResource(device ? '/dispositivos/' + device + '/zonas?limite=100' : null);
   const profileAction = useAction(binding.refresh);
   const zoneAction = useAction(zones.refresh);
-  const rega = useAction();
   return <div className="detail-grid">
     <Panel title="Perfil de irrigação" icon={Droplet}>
       <div className="panel-form form-stack">
@@ -233,12 +232,6 @@ function PlantIrrigation({ plant }) {
         <button className="button secondary fit" disabled={zoneAction.busy} onClick={() => {
           if (window.confirm('Desvincular a zona desta planta?')) zoneAction.run(() => request(path + '/zona', { method: 'DELETE' }), 'Planta sem zona vinculada.');
         }}>Desvincular zona atual</button>
-        {!plant.arquivadaEm && <>
-          <button type="button" className="button primary fit" disabled={rega.busy || zoneAction.busy} onClick={() =>
-            rega.run(() => request(path + '/regar', { method: 'POST' }), 'Rega concluída. Confira o histórico da planta.')
-          }>{rega.busy ? 'Aguardando ESP32…' : 'Regar agora'}</button>
-          <Feedback action={rega} />
-        </>}
         <Feedback action={zoneAction} /><Link className="text-link" to={device ? '/dispositivos/' + device + '?aba=configuracao' : '/dispositivos'}>Ver dispositivos e sincronização <ArrowRight size={15} /></Link>
       </div>
     </Panel>
