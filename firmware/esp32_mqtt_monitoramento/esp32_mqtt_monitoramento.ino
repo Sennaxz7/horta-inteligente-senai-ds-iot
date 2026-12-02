@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <esp_random.h>
 #include <esp_timer.h>
+#include <driver/gpio.h>
 #include <time.h>
 
 #if !defined(CONFIG_IDF_TARGET_ESP32)
@@ -16,7 +17,7 @@
 #include "config.exemplo.h"
 #endif
 
-// Rega de bancada iniciada SOMENTE pelo comando local 'r' no Serial.
+// Rega automatica local pela umidade do solo, ou pulso manual pelo Serial.
 // Rele confirmado ativo em LOW, IN1=GPIO26; use COM/NO para a bomba.
 // Solo: VCC=3V3, GND=GND, AOUT=D34. Nivel: +=3V3, -=GND, S=D35.
 constexpr uint8_t PINO_SOLO = 34;
@@ -25,7 +26,7 @@ constexpr size_t JANELA = 5;
 constexpr float INICIAR_REGA_ADC = 2700.0f;
 constexpr float ENCERRAR_REGA_ADC = 2533.0f;
 constexpr float RESERVATORIO_BAIXO_ADC = 450.0f;
-constexpr uint8_t PINO_RELE = 26;
+constexpr gpio_num_t PINO_RELE = GPIO_NUM_26;
 constexpr uint32_t DURACAO_TESTE_MS = 3000;
 constexpr uint32_t INTERVALO_TESTES_MS = 60000;
 constexpr size_t CAPACIDADE_FILA = 16;
@@ -66,6 +67,7 @@ char clienteId[48];
 uint32_t intervaloMs = 5000;
 uint32_t ultimaLeitura = 0, tentativaWifi = 0, tentativaMqtt = 0, ultimoAvisoHora = 0;
 bool configurado = false, solicitaRega = false;
+bool regaAutomaticaHabilitada = true;
 bool regando = false, jaRegou = false;
 volatile bool tempoRegaEsgotado = false;
 esp_timer_handle_t timerRega = nullptr;
@@ -74,7 +76,7 @@ String irrigacaoAtual;
 
 void desligarPorTempo(void *) {
   // Executado pela tarefa do timer, mesmo se a rede bloquear o loop.
-  digitalWrite(PINO_RELE, HIGH);
+  gpio_set_level(PINO_RELE, 1);
   tempoRegaEsgotado = true;
 }
 
@@ -158,7 +160,7 @@ void publicarEventoRega(const char *tipo, bool falha = false, const char *motivo
 }
 
 void finalizarRega(bool falha = false, const char *motivo = nullptr) {
-  digitalWrite(PINO_RELE, HIGH);
+  gpio_set_level(PINO_RELE, 1);
   if (!regando) return;
   esp_timer_stop(timerRega);
   regando = false;
@@ -167,18 +169,18 @@ void finalizarRega(bool falha = false, const char *motivo = nullptr) {
   Serial.println(falha ? "Bomba desligada por bloqueio; fim na fila." : "Bomba desligada; fim da rega na fila.");
 }
 
-void iniciarRegaTeste() {
+void iniciarRega(bool automatica) {
   if (regando) return;
+  if (jaRegou && millis() - fimUltimaRega < INTERVALO_TESTES_MS) {
+    if (!automatica) Serial.println("Aguarde 60 segundos entre pulsos de rega.");
+    return;
+  }
   if (!timerRega || !horaPronta() || !mqtt.connected() ||
       WiFi.status() != WL_CONNECTED || quantidadeFila > CAPACIDADE_FILA - 2 ||
       nivel.quantidade < JANELA || millis() - ultimaLeitura > 6000 ||
       nivel.mediana() <= RESERVATORIO_BAIXO_ADC ||
       analogRead(PINO_NIVEL) <= RESERVATORIO_BAIXO_ADC) {
     Serial.println("Rega bloqueada: confira agua (>450 ADC), 5 amostras recentes, rede, NTP e fila.");
-    return;
-  }
-  if (jaRegou && millis() - fimUltimaRega < INTERVALO_TESTES_MS) {
-    Serial.println("Aguarde 60 segundos entre testes de rega.");
     return;
   }
   JsonDocument identidade;
@@ -193,9 +195,10 @@ void iniciarRegaTeste() {
   }
   regando = true;
   jaRegou = true;
-  digitalWrite(PINO_RELE, LOW);
+  gpio_set_level(PINO_RELE, 0);
   publicarEventoRega("IRRIGACAO_INICIADA");
-  Serial.println("Bomba ligada por ate 3 segundos. Envie p para parar.");
+  Serial.println(automatica ? "Rega automatica iniciada por ate 3 segundos."
+    : "Rega manual iniciada por ate 3 segundos.");
 }
 
 void controlarRega() {
@@ -210,8 +213,16 @@ void controlarRega() {
   }
   while (Serial.available()) {
     const char comando = Serial.read();
-    if (comando == 'p' || comando == 'P') finalizarRega();
-    else if (comando == 'r' || comando == 'R') iniciarRegaTeste();
+    if (comando == 'p' || comando == 'P') {
+      regaAutomaticaHabilitada = false;
+      finalizarRega();
+      Serial.println("Rega automatica pausada. Envie a para retomar.");
+    } else if (comando == 'a' || comando == 'A') {
+      regaAutomaticaHabilitada = true;
+      Serial.println("Rega automatica habilitada. Aguardando a proxima leitura.");
+    } else if (comando == 'r' || comando == 'R') {
+      iniciarRega(false);
+    }
   }
 }
 
@@ -302,7 +313,13 @@ void aplicarConfiguracaoPendente() {
 void lerSensores() {
   const uint16_t brutoSolo = analogRead(PINO_SOLO);
   const uint16_t brutoNivel = analogRead(PINO_NIVEL);
-  solo.adicionar(brutoSolo);
+  // Uma leitura no extremo do ADC invalida a janela usada para acionar a bomba.
+  if (brutoSolo == 0 || brutoSolo == 4095) {
+    solo = JanelaLeituras{};
+    solicitaRega = false;
+  } else {
+    solo.adicionar(brutoSolo);
+  }
   nivel.adicionar(brutoNivel);
   const float medianaSolo = solo.mediana(), medianaNivel = nivel.mediana();
   if (solo.quantidade == JANELA) {
@@ -311,9 +328,10 @@ void lerSensores() {
   }
   Serial.printf("Solo: %u ADC, mediana %.1f | Nivel: %u ADC, mediana %.1f\n",
     brutoSolo, medianaSolo, brutoNivel, medianaNivel);
-  Serial.printf("Diagnostico: %s; reservatorio %s. Rega somente por comando Serial r.\n",
+  Serial.printf("Diagnostico: %s; reservatorio %s; rega automatica %s.\n",
     solo.quantidade < JANELA ? "aguardando 5 amostras do solo" : solicitaRega ? "solo solicita rega" : "solo sem solicitacao",
-    medianaNivel <= RESERVATORIO_BAIXO_ADC ? "BAIXO" : "ADEQUADO");
+    medianaNivel <= RESERVATORIO_BAIXO_ADC ? "BAIXO" : "ADEQUADO",
+    regaAutomaticaHabilitada ? "habilitada" : "pausada");
   if (!horaPronta()) { Serial.println("Leitura somente no Serial: aguardando horario NTP."); return; }
   JsonDocument documento;
   envelope(documento);
@@ -321,8 +339,12 @@ void lerSensores() {
   documento["umidadeSoloBruta"] = brutoSolo;
   documento["nivelAguaBruto"] = brutoNivel;
   const float indice = (brutoSolo - SOLO_SECO_ADC) / (SOLO_MOLHADO_ADC - SOLO_SECO_ADC) * 100.0f;
-  if (isfinite(indice) && indice >= 0 && indice <= 100) documento["umidadeSoloPercentual"] = roundf(indice * 100) / 100;
-  else documento["umidadeSoloPercentual"] = nullptr;
+  if (brutoSolo == 0 || brutoSolo == 4095 || !isfinite(indice)) {
+    documento["umidadeSoloPercentual"] = nullptr;
+  } else {
+    const float percentual = constrain(indice, 0.0f, 100.0f);
+    documento["umidadeSoloPercentual"] = roundf(percentual * 100.0f) / 100.0f;
+  }
   String texto;
   serializeJson(documento, texto);
   enfileirar("sensores", texto);
@@ -364,11 +386,16 @@ void manterConexoes() {
 }
 
 void setup() {
-  digitalWrite(PINO_RELE, HIGH);
-  pinMode(PINO_RELE, OUTPUT);
+  // No Arduino-ESP32 3.x, digitalWrite antes de pinMode e ignorado.
+  // Prepara HIGH no registrador antes de habilitar a saida, como no teste_rele.
+  // O resistor externo de 10 kohms entre IN1 e 3V3 mantem o estado desligado
+  // durante boot/reset, antes de o firmware executar.
+  gpio_set_level(PINO_RELE, 1);
+  gpio_set_direction(PINO_RELE, GPIO_MODE_OUTPUT);
   Serial.begin(115200);
   delay(1000);
-  Serial.println("ESP32 MQTT - sensores reais. r: rega de 3s; p: parar. Intervalo minimo: 60s.");
+  Serial.println("Inicializacao: GPIO26 em HIGH; rele desligado. Aguardando leituras para a rega automatica.");
+  Serial.println("ESP32 MQTT - r: pulso manual; p: parar e pausar; a: retomar rega automatica.");
   esp_timer_create_args_t argumentosTimer = {};
   argumentosTimer.callback = desligarPorTempo;
   argumentosTimer.name = "corte_bomba";
@@ -418,7 +445,14 @@ void loop() {
   if (mqtt.connected()) mqtt.loop();
   aplicarConfiguracaoPendente();
   const uint32_t agora = millis();
-  if (agora - ultimaLeitura >= intervaloMs) { ultimaLeitura = agora; lerSensores(); }
+  if (agora - ultimaLeitura >= intervaloMs) {
+    ultimaLeitura = agora;
+    lerSensores();
+    if (regaAutomaticaHabilitada && solicitaRega) {
+      iniciarRega(true);
+      if (regando) return;
+    }
+  }
   enviarUmaPendente();
   delay(2);
 }
